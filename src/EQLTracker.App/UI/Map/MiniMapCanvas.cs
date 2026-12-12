@@ -1,0 +1,755 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using EQLTracker.Core.Map;
+using EQLTracker.Core.Memory;
+using EQLTracker.Core.Tracking;
+
+namespace EQLTracker.App.UI.Map;
+
+public sealed class MiniMapCanvas : FrameworkElement
+{
+    private static readonly Typeface LabelFace = new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+    private static readonly Typeface BoldFace = new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+
+    private readonly VisualCollection _visuals;
+    private readonly DrawingVisual _mapLayer = new();
+    private readonly DrawingVisual _overlayLayer = new();
+
+    private EqMapData? _mapData;
+    private bool _isLightTheme;
+    private readonly List<(Brush Brush, StreamGeometry Geo)> _lineBuckets = [];
+    private readonly List<Pen> _scaledPens = [];
+    private double _cachedPenScale = double.NaN;
+
+    private readonly List<(double X, double Y, FormattedText Text)> _cachedMapLabels = [];
+    private bool _labelsDirty = true;
+    private double _cachedLabelDpi = double.NaN;
+    private double _cachedHitLabelDpi = double.NaN;
+    private readonly Dictionary<uint, (string Key, FormattedText Text)> _hitLabelCache = [];
+
+    private bool? _cachedPaletteIsLight;
+    private Brush _labelBrush = Brushes.Gray;
+    private Brush _mobBrush = Brushes.IndianRed;
+    private Brush _playerBrush = Brushes.CornflowerBlue;
+    private Brush _petBrush = Brushes.MediumSeaGreen;
+    private Brush _goodBrush = Brushes.LimeGreen;
+    private Brush _accentBrush = Brushes.Gold;
+    private Brush _dangerBrush = Brushes.IndianRed;
+    private Brush _textBrush = Brushes.White;
+    private Brush _pillBgBrush = Brushes.Black;
+    private Brush _haloBrush = Brushes.Transparent;
+    private Pen _playerPen = null!;
+    private Pen _ringPen = null!;
+    private Pen _leaderPen = null!;
+
+    private float _playerY;
+    private float _playerX;
+    private double _playerHeading;
+    private bool _hasPlayer;
+    private IReadOnlyList<SpawnRow> _rows = [];
+    private IReadOnlyList<TrackedHit> _hits = [];
+    private string _nameMode = "display";
+    private bool _showLabels = true;
+    private bool _showAllSpawns;
+    private bool _autoCenter = true;
+
+    private double _zoom = 1.0;
+    private double _centerMapX;
+    private double _centerMapY;
+    private Point? _dragStart;
+    private double _dragStartCenterX;
+    private double _dragStartCenterY;
+    private bool _didDrag;
+
+    private bool _mapDirty = true;
+    private bool _overlayDirty = true;
+    private double _renderedZoom = double.NaN;
+    private double _renderedCenterX = double.NaN;
+    private double _renderedCenterY = double.NaN;
+    private bool _renderedShowLabels;
+    private bool _renderedHasPlayer;
+    private float _renderedPlayerY;
+    private float _renderedPlayerX;
+    private double _renderedHeading;
+    private string _renderedNameMode = string.Empty;
+    private bool _renderedShowAllSpawns;
+    private (uint Id, int YQ, int XQ, int DistInt)[] _renderedHitFingerprint = [];
+    private (uint Id, int YQ, int XQ)[] _renderedSpawnFingerprint = [];
+
+    public event Action<double>? ZoomChanged;
+    public event Action? AutoCenterDisabled;
+    public event Action<SpawnRow>? SpawnClicked;
+    public event Action<string>? TrackedHitClicked;
+
+    public MiniMapCanvas()
+    {
+        _visuals = new VisualCollection(this) { _mapLayer, _overlayLayer };
+        ClipToBounds = true;
+        Cursor = Cursors.Hand;
+    }
+
+    protected override int VisualChildrenCount => _visuals.Count;
+
+    protected override Visual GetVisualChild(int index) => _visuals[index];
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        base.OnRender(dc);
+        if (ActualWidth > 0 && ActualHeight > 0)
+            dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
+    }
+
+    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    {
+        base.OnRenderSizeChanged(sizeInfo);
+        _mapDirty = true;
+        _overlayDirty = true;
+        RedrawDirtyLayers();
+    }
+
+    public void SetMapData(EqMapData? data, bool isLightTheme)
+    {
+        if (ReferenceEquals(_mapData, data) && _isLightTheme == isLightTheme)
+            return;
+
+        bool zoneChanged = !string.Equals(_mapData?.ZoneFile, data?.ZoneFile, StringComparison.OrdinalIgnoreCase);
+        _mapData = data;
+        _isLightTheme = isLightTheme;
+        if (zoneChanged)
+        {
+            if (_hasPlayer)
+            {
+                _centerMapX = -_playerX;
+                _centerMapY = -_playerY;
+            }
+            else if (data is not null)
+            {
+                _centerMapX = (data.MinX + data.MaxX) * 0.5;
+                _centerMapY = (data.MinY + data.MaxY) * 0.5;
+            }
+            else
+            {
+                _centerMapX = 0;
+                _centerMapY = 0;
+            }
+        }
+        RebuildLineBuckets();
+        _labelsDirty = true;
+        _mapDirty = true;
+        _overlayDirty = true;
+        RedrawDirtyLayers();
+    }
+
+    public void UpdateFrame(
+        bool hasPlayer, float playerY, float playerX, double heading,
+        IReadOnlyList<SpawnRow> rows, IReadOnlyList<TrackedHit> hits,
+        string nameMode, bool showLabels, bool showAllSpawns,
+        bool autoCenter, double zoom)
+    {
+        double clampedZoom = Math.Clamp(double.IsFinite(zoom) ? zoom : 1.0, 0.2, 20.0);
+        double nextCenterX = _centerMapX;
+        double nextCenterY = _centerMapY;
+        if (autoCenter && hasPlayer)
+        {
+            nextCenterX = -playerX;
+            nextCenterY = -playerY;
+        }
+        else if (_mapData is not null && nextCenterX == 0 && nextCenterY == 0 && !hasPlayer)
+        {
+            nextCenterX = (_mapData.MinX + _mapData.MaxX) * 0.5;
+            nextCenterY = (_mapData.MinY + _mapData.MaxY) * 0.5;
+        }
+
+        double scale = BaseScale * clampedZoom;
+        bool mapDirty = _mapDirty ||
+                        _renderedShowLabels != showLabels ||
+                        double.IsNaN(_renderedZoom) ||
+                        Math.Abs(clampedZoom - _renderedZoom) > 1e-4 ||
+                        Math.Abs(nextCenterX - _renderedCenterX) * scale >= 0.4 ||
+                        Math.Abs(nextCenterY - _renderedCenterY) * scale >= 0.4;
+
+        bool hitsChanged = HitsFingerprintChanged(hits);
+        bool spawnsChanged = showAllSpawns && SpawnsFingerprintChanged(rows);
+
+        bool overlayDirty = mapDirty ||
+                            _overlayDirty ||
+                            _renderedHasPlayer != hasPlayer ||
+                            (hasPlayer && (Math.Abs(playerY - _renderedPlayerY) >= 0.25f ||
+                                           Math.Abs(playerX - _renderedPlayerX) >= 0.25f ||
+                                           Math.Abs(DirectionMath.HeadingDelta(_renderedHeading, heading)) >= 1.0)) ||
+                            !string.Equals(_renderedNameMode, nameMode, StringComparison.Ordinal) ||
+                            _renderedShowAllSpawns != showAllSpawns ||
+                            hitsChanged ||
+                            spawnsChanged;
+
+        _hasPlayer = hasPlayer;
+        _playerY = playerY;
+        _playerX = playerX;
+        _playerHeading = heading;
+        _rows = rows;
+        _hits = hits;
+        _nameMode = nameMode;
+        _showLabels = showLabels;
+        _showAllSpawns = showAllSpawns;
+        _autoCenter = autoCenter;
+        _zoom = clampedZoom;
+        _centerMapX = nextCenterX;
+        _centerMapY = nextCenterY;
+
+        if (!mapDirty && !overlayDirty)
+            return;
+
+        _mapDirty = mapDirty;
+        _overlayDirty = overlayDirty;
+        RedrawDirtyLayers();
+    }
+
+    public void CenterOnPlayer()
+    {
+        if (_hasPlayer)
+        {
+            _centerMapX = -_playerX;
+            _centerMapY = -_playerY;
+            _mapDirty = true;
+            _overlayDirty = true;
+            RedrawDirtyLayers();
+        }
+    }
+
+    private double BaseScale
+    {
+        get
+        {
+            double w = Math.Max(100, ActualWidth);
+            double h = Math.Max(100, ActualHeight);
+            if (_mapData is null || _mapData.IsEmpty)
+                return Math.Min(w, h) / 1000.0;
+
+            double spanX = Math.Max(100.0, _mapData.MaxX - _mapData.MinX);
+            double spanY = Math.Max(100.0, _mapData.MaxY - _mapData.MinY);
+            return Math.Min((w - 24) / spanX, (h - 24) / spanY);
+        }
+    }
+
+    private Point MapToScreen(double mapX, double mapY)
+    {
+        double s = BaseScale * _zoom;
+        double sx = ActualWidth * 0.5 + (mapX - _centerMapX) * s;
+        double sy = ActualHeight * 0.5 + (mapY - _centerMapY) * s;
+        return new Point(sx, sy);
+    }
+
+    private (double MapX, double MapY) ScreenToMap(Point pt)
+    {
+        double s = BaseScale * _zoom;
+        if (s <= 1e-6) return (_centerMapX, _centerMapY);
+        return (_centerMapX + (pt.X - ActualWidth * 0.5) / s,
+                _centerMapY + (pt.Y - ActualHeight * 0.5) / s);
+    }
+
+    /// <summary>
+    /// Converts EverQuest 0..512 heading (0 = +Y North, 128 = +X West) to screen unit vector
+    /// where +screenX = -locX (East) and +screenY = -locY (South).
+    /// </summary>
+    public static (double Dx, double Dy) HeadingToScreenVector(double heading)
+    {
+        double safeHeading = double.IsFinite(heading) ? heading : 0.0;
+        double rad = safeHeading * (Math.PI / 256.0);
+        return (-Math.Sin(rad), -Math.Cos(rad));
+    }
+
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        Point pos = e.GetPosition(this);
+        var (mx, my) = ScreenToMap(pos);
+
+        double factor = e.Delta > 0 ? 1.2 : 1.0 / 1.2;
+        double nextZoom = Math.Clamp(_zoom * factor, 0.2, 20.0);
+        if (Math.Abs(nextZoom - _zoom) < 0.001) return;
+
+        _zoom = nextZoom;
+        if (!_autoCenter)
+        {
+            double s = BaseScale * _zoom;
+            if (s > 1e-6)
+            {
+                _centerMapX = mx - (pos.X - ActualWidth * 0.5) / s;
+                _centerMapY = my - (pos.Y - ActualHeight * 0.5) / s;
+            }
+        }
+
+        ZoomChanged?.Invoke(_zoom);
+        _mapDirty = true;
+        _overlayDirty = true;
+        RedrawDirtyLayers();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonDown(e);
+        if (e.ClickCount == 2)
+        {
+            CenterOnPlayer();
+            e.Handled = true;
+            return;
+        }
+
+        _dragStart = e.GetPosition(this);
+        _dragStartCenterX = _centerMapX;
+        _dragStartCenterY = _centerMapY;
+        _didDrag = false;
+        CaptureMouse();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (_dragStart is not Point start || e.LeftButton != MouseButtonState.Pressed)
+            return;
+
+        Point cur = e.GetPosition(this);
+        double dx = cur.X - start.X;
+        double dy = cur.Y - start.Y;
+        if (!_didDrag && Math.Abs(dx) + Math.Abs(dy) < 4)
+            return;
+
+        _didDrag = true;
+        Cursor = Cursors.SizeAll;
+        if (_autoCenter)
+        {
+            _autoCenter = false;
+            AutoCenterDisabled?.Invoke();
+        }
+
+        double s = BaseScale * _zoom;
+        if (s > 1e-6)
+        {
+            _centerMapX = _dragStartCenterX - dx / s;
+            _centerMapY = _dragStartCenterY - dy / s;
+            _mapDirty = true;
+            _overlayDirty = true;
+            RedrawDirtyLayers();
+        }
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonUp(e);
+        if (IsMouseCaptured)
+            ReleaseMouseCapture();
+
+        bool wasClick = !_didDrag && _dragStart is not null;
+        _dragStart = null;
+        _didDrag = false;
+        Cursor = Cursors.Hand;
+
+        if (!wasClick) return;
+
+        Point click = e.GetPosition(this);
+        const double hitRadiusSq = 12 * 12;
+
+        TrackedHit? nearestHit = null;
+        double bestHitDistSq = hitRadiusSq;
+        foreach (var hit in _hits)
+        {
+            Point pt = MapToScreen(-hit.X, -hit.Y);
+            double dSq = (pt.X - click.X) * (pt.X - click.X) + (pt.Y - click.Y) * (pt.Y - click.Y);
+            if (dSq < bestHitDistSq)
+            {
+                bestHitDistSq = dSq;
+                nearestHit = hit;
+            }
+        }
+        if (nearestHit is not null)
+        {
+            var matchingRow = _rows.FirstOrDefault(r => r.SpawnId == nearestHit.SpawnId);
+            if (matchingRow is not null)
+                SpawnClicked?.Invoke(matchingRow);
+            else
+                TrackedHitClicked?.Invoke(nearestHit.MatchedEntryKey);
+            return;
+        }
+
+        if (!_showAllSpawns) return;
+
+        SpawnRow? nearest = null;
+        double bestDistSq = hitRadiusSq;
+
+        foreach (var row in _rows)
+        {
+            Point pt = MapToScreen(-row.X, -row.Y);
+            double dSq = (pt.X - click.X) * (pt.X - click.X) + (pt.Y - click.Y) * (pt.Y - click.Y);
+            if (dSq < bestDistSq)
+            {
+                bestDistSq = dSq;
+                nearest = row;
+            }
+        }
+
+        if (nearest is not null)
+            SpawnClicked?.Invoke(nearest);
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        _dragStart = null;
+        _didDrag = false;
+        Cursor = Cursors.Hand;
+    }
+
+    private void RedrawDirtyLayers()
+    {
+        if (ActualWidth <= 4 || ActualHeight <= 4)
+            return;
+
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        EnsurePaletteResources();
+
+        if (_mapDirty)
+        {
+            RedrawMapLayer(dpi);
+            _mapDirty = false;
+            _renderedZoom = _zoom;
+            _renderedCenterX = _centerMapX;
+            _renderedCenterY = _centerMapY;
+            _renderedShowLabels = _showLabels;
+        }
+
+        if (_overlayDirty)
+        {
+            RedrawOverlayLayer(dpi);
+            _overlayDirty = false;
+            _renderedHasPlayer = _hasPlayer;
+            _renderedPlayerY = _playerY;
+            _renderedPlayerX = _playerX;
+            _renderedHeading = _playerHeading;
+            _renderedNameMode = _nameMode;
+            _renderedShowAllSpawns = _showAllSpawns;
+            CaptureFingerprints();
+        }
+    }
+
+    private void RedrawMapLayer(double dpi)
+    {
+        using var dc = _mapLayer.RenderOpen();
+        double s = BaseScale * _zoom;
+
+        if (_lineBuckets.Count > 0)
+        {
+            if (_scaledPens.Count != _lineBuckets.Count || Math.Abs(s - _cachedPenScale) > 1e-4)
+            {
+                _scaledPens.Clear();
+                double strokeW = Math.Max(0.25, 1.15 / Math.Max(0.005, s));
+                foreach (var (brush, _) in _lineBuckets)
+                {
+                    var pen = new Pen(brush, strokeW);
+                    pen.Freeze();
+                    _scaledPens.Add(pen);
+                }
+                _cachedPenScale = s;
+            }
+
+            var matrix = new MatrixTransform(
+                s, 0, 0, s,
+                ActualWidth * 0.5 - _centerMapX * s,
+                ActualHeight * 0.5 - _centerMapY * s);
+            dc.PushTransform(matrix);
+            for (int i = 0; i < _lineBuckets.Count; i++)
+                dc.DrawGeometry(null, _scaledPens[i], _lineBuckets[i].Geo);
+            dc.Pop();
+        }
+
+        if (_showLabels && _mapData is not null && _mapData.Labels.Count > 0)
+        {
+            if (_labelsDirty || Math.Abs(dpi - _cachedLabelDpi) > 1e-3)
+            {
+                _cachedMapLabels.Clear();
+                foreach (var lbl in _mapData.Labels)
+                {
+                    var ft = new FormattedText(lbl.Text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, LabelFace, 9.5, _labelBrush, dpi);
+                    _cachedMapLabels.Add((lbl.X, lbl.Y, ft));
+                }
+                _cachedLabelDpi = dpi;
+                _labelsDirty = false;
+            }
+
+            foreach (var (lx, ly, ft) in _cachedMapLabels)
+            {
+                Point pt = MapToScreen(lx, ly);
+                if (pt.X < -40 || pt.X > ActualWidth + 40 || pt.Y < -20 || pt.Y > ActualHeight + 20)
+                    continue;
+                dc.DrawText(ft, new Point(pt.X + 3, pt.Y - 6));
+            }
+        }
+    }
+
+    private void RedrawOverlayLayer(double dpi)
+    {
+        using var dc = _overlayLayer.RenderOpen();
+
+        if (_showAllSpawns && _rows.Count > 0)
+        {
+            foreach (var row in _rows)
+            {
+                Point pt = MapToScreen(-row.X, -row.Y);
+                if (pt.X < -8 || pt.X > ActualWidth + 8 || pt.Y < -8 || pt.Y > ActualHeight + 8)
+                    continue;
+                var b = row.Kind switch
+                {
+                    SpawnKind.Mob => _mobBrush,
+                    SpawnKind.Player => _playerBrush,
+                    _ => _petBrush,
+                };
+                dc.DrawEllipse(b, null, pt, 2.5, 2.5);
+            }
+        }
+
+        Point playerPt = default;
+        if (_hasPlayer)
+        {
+            playerPt = MapToScreen(-_playerX, -_playerY);
+            var (dx, dy) = HeadingToScreenVector(_playerHeading);
+            var tip = new Point(playerPt.X + dx * 10, playerPt.Y + dy * 10);
+            var leftWing = new Point(playerPt.X - dy * 5 - dx * 4, playerPt.Y + dx * 5 - dy * 4);
+            var rightWing = new Point(playerPt.X + dy * 5 - dx * 4, playerPt.Y - dx * 5 - dy * 4);
+
+            var arrowGeo = new StreamGeometry();
+            using (var ctx = arrowGeo.Open())
+            {
+                ctx.BeginFigure(tip, true, true);
+                ctx.LineTo(leftWing, true, false);
+                ctx.LineTo(playerPt, true, false);
+                ctx.LineTo(rightWing, true, false);
+            }
+            arrowGeo.Freeze();
+
+            dc.DrawGeometry(_goodBrush, _playerPen, arrowGeo);
+        }
+
+        if (_hits.Count > 0)
+        {
+            if (Math.Abs(dpi - _cachedHitLabelDpi) > 1e-3 || _hitLabelCache.Count > 64)
+            {
+                _hitLabelCache.Clear();
+                _cachedHitLabelDpi = dpi;
+            }
+
+            for (int i = 0; i < _hits.Count; i++)
+            {
+                var hit = _hits[i];
+                Point pt = MapToScreen(-hit.X, -hit.Y);
+                if (i == 0 && _hasPlayer)
+                    dc.DrawLine(_leaderPen, playerPt, pt);
+
+                dc.DrawEllipse(_haloBrush, _ringPen, pt, i == 0 ? 8 : 6.5, i == 0 ? 8 : 6.5);
+                dc.DrawEllipse(i == 0 ? _accentBrush : _dangerBrush, null, pt, 3.8, 3.8);
+
+                string name = hit.Label(_nameMode);
+                string key = $"{name} · {hit.Distance:F0}";
+                if (!_hitLabelCache.TryGetValue(hit.SpawnId, out var cached) ||
+                    !string.Equals(cached.Key, key, StringComparison.Ordinal))
+                {
+                    var created = new FormattedText(key, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, BoldFace, 10.5, _textBrush, dpi);
+                    cached = (key, created);
+                    _hitLabelCache[hit.SpawnId] = cached;
+                }
+
+                var ft = cached.Text;
+                double px = Math.Clamp(pt.X + 8, 2, Math.Max(2, ActualWidth - ft.Width - 10));
+                double py = Math.Clamp(pt.Y - 8, 2, Math.Max(2, ActualHeight - ft.Height - 6));
+                dc.DrawRoundedRectangle(_pillBgBrush, _ringPen, new Rect(px, py, ft.Width + 8, ft.Height + 2), 3, 3);
+                dc.DrawText(ft, new Point(px + 4, py + 1));
+            }
+        }
+        else if (_hitLabelCache.Count > 0)
+        {
+            _hitLabelCache.Clear();
+        }
+    }
+
+    private void EnsurePaletteResources()
+    {
+        if (_cachedPaletteIsLight == _isLightTheme)
+            return;
+
+        _cachedPaletteIsLight = _isLightTheme;
+        _labelsDirty = true;
+        _hitLabelCache.Clear();
+
+        var lbl = new SolidColorBrush(_isLightTheme
+            ? Color.FromArgb(185, 30, 41, 59)
+            : Color.FromArgb(180, 148, 163, 184));
+        lbl.Freeze();
+        _labelBrush = lbl;
+
+        _mobBrush = UiHelpers.TryBrush("MobDotBrush", Colors.IndianRed);
+        _playerBrush = UiHelpers.TryBrush("PlayerDotBrush", Colors.CornflowerBlue);
+        _petBrush = UiHelpers.TryBrush("PetDotBrush", Colors.MediumSeaGreen);
+        _goodBrush = UiHelpers.TryBrush("GoodBrush", Colors.LimeGreen);
+        _accentBrush = UiHelpers.TryBrush("AccentBrush", Colors.Gold);
+        _dangerBrush = UiHelpers.TryBrush("DangerBrush", Colors.IndianRed);
+        _textBrush = UiHelpers.TryBrush("TextPrimaryBrush", Colors.White);
+
+        var pillBg = new SolidColorBrush(_isLightTheme
+            ? Color.FromArgb(225, 255, 255, 255)
+            : Color.FromArgb(215, 15, 19, 28));
+        pillBg.Freeze();
+        _pillBgBrush = pillBg;
+
+        Color haloColor = _accentBrush is SolidColorBrush scb
+            ? Color.FromArgb(55, scb.Color.R, scb.Color.G, scb.Color.B)
+            : Color.FromArgb(55, 240, 184, 73);
+        var halo = new SolidColorBrush(haloColor);
+        halo.Freeze();
+        _haloBrush = halo;
+
+        var pPen = new Pen(Brushes.White, 1.0);
+        pPen.Freeze();
+        _playerPen = pPen;
+
+        var rPen = new Pen(_accentBrush, 1.6);
+        rPen.Freeze();
+        _ringPen = rPen;
+
+        var lPen = new Pen(_accentBrush, 1.1) { DashStyle = new DashStyle([4, 3], 0) };
+        lPen.Freeze();
+        _leaderPen = lPen;
+    }
+
+    private bool HitsFingerprintChanged(IReadOnlyList<TrackedHit> hits)
+    {
+        if (hits.Count != _renderedHitFingerprint.Length)
+            return true;
+        for (int i = 0; i < hits.Count; i++)
+        {
+            var h = hits[i];
+            var prev = _renderedHitFingerprint[i];
+            if (h.SpawnId != prev.Id ||
+                (int)Math.Round(h.Y * 4.0) != prev.YQ ||
+                (int)Math.Round(h.X * 4.0) != prev.XQ ||
+                (int)Math.Round(h.Distance) != prev.DistInt)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private bool SpawnsFingerprintChanged(IReadOnlyList<SpawnRow> rows)
+    {
+        if (rows.Count != _renderedSpawnFingerprint.Length)
+            return true;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var r = rows[i];
+            var prev = _renderedSpawnFingerprint[i];
+            if (r.SpawnId != prev.Id ||
+                (int)Math.Round(r.Y) != prev.YQ ||
+                (int)Math.Round(r.X) != prev.XQ)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void CaptureFingerprints()
+    {
+        if (_hits.Count == 0)
+        {
+            _renderedHitFingerprint = [];
+        }
+        else
+        {
+            var arr = new (uint, int, int, int)[_hits.Count];
+            for (int i = 0; i < _hits.Count; i++)
+            {
+                var h = _hits[i];
+                arr[i] = (h.SpawnId, (int)Math.Round(h.Y * 4.0), (int)Math.Round(h.X * 4.0), (int)Math.Round(h.Distance));
+            }
+            _renderedHitFingerprint = arr;
+        }
+
+        if (!_showAllSpawns || _rows.Count == 0)
+        {
+            _renderedSpawnFingerprint = [];
+        }
+        else
+        {
+            var arr = new (uint, int, int)[_rows.Count];
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                var r = _rows[i];
+                arr[i] = (r.SpawnId, (int)Math.Round(r.Y), (int)Math.Round(r.X));
+            }
+            _renderedSpawnFingerprint = arr;
+        }
+    }
+
+    private void RebuildLineBuckets()
+    {
+        _lineBuckets.Clear();
+        _scaledPens.Clear();
+        _cachedPenScale = double.NaN;
+        if (_mapData is null || _mapData.Lines.Count == 0)
+            return;
+
+        var grouped = new Dictionary<uint, StreamGeometryContext>();
+        var geos = new Dictionary<uint, StreamGeometry>();
+
+        try
+        {
+            foreach (var l in _mapData.Lines)
+            {
+                var (r, g, b) = NormalizeLineColor(l.R, l.G, l.B, _isLightTheme);
+                uint key = ((uint)r << 16) | ((uint)g << 8) | b;
+                if (!grouped.TryGetValue(key, out var ctx))
+                {
+                    var geo = new StreamGeometry();
+                    geos[key] = geo;
+                    ctx = geo.Open();
+                    grouped[key] = ctx;
+                }
+                ctx.BeginFigure(new Point(l.X1, l.Y1), false, false);
+                ctx.LineTo(new Point(l.X2, l.Y2), true, false);
+            }
+
+            foreach (var (key, ctx) in grouped)
+            {
+                ctx.Close();
+                var geo = geos[key];
+                geo.Freeze();
+                byte r = (byte)((key >> 16) & 0xFF);
+                byte g = (byte)((key >> 8) & 0xFF);
+                byte b = (byte)(key & 0xFF);
+                var brush = new SolidColorBrush(Color.FromArgb(200, r, g, b));
+                brush.Freeze();
+                _lineBuckets.Add((brush, geo));
+            }
+            grouped.Clear();
+        }
+        finally
+        {
+            foreach (var ctx in grouped.Values)
+            {
+                try { ctx.Close(); }
+                catch { }
+            }
+        }
+    }
+
+    private static (byte R, byte G, byte B) NormalizeLineColor(byte r, byte g, byte b, bool isLight)
+    {
+        int lum = (r * 299 + g * 587 + b * 114) / 1000;
+        if (isLight && lum > 175)
+            return ((byte)(r * 0.45), (byte)(g * 0.45), (byte)(b * 0.45));
+        if (!isLight && lum < 65)
+            return ((byte)Math.Min(255, r + 130), (byte)Math.Min(255, g + 130), (byte)Math.Min(255, b + 130));
+        return (r, g, b);
+    }
+}

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: User Guide (EN / 中文说明书)
+    url: https://github.com/Morrowind-Free/EQL_Tracker/blob/main/docs/USER_GUIDE.en.md
+    about: Check the illustrated manual and FAQ before opening an issue / 提问前请先查阅图文说明书与常见问题

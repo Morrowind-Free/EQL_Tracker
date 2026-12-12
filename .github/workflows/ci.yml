@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore & Build (Release)
+        run: dotnet build EQL_Tracker.sln -c Release
+
+      - name: Run Unit Tests
+        run: dotnet test EQL_Tracker.sln -c Release --no-build --verbosity normal
+
+      - name: Run Headless UI Smoke Test
+        run: .\src\EQLTracker.App\bin\Release\net8.0-windows\EQL_Tracker.exe --smoke-test
+
+      - name: Validate Offline Manuals & Doc Images
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP 'manuals-check'
+          pwsh -File scripts/build-manuals.ps1 -OutputDir $tmp -ImagePrefix 'docs/images/'

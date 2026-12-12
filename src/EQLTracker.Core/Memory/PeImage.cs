@@ -1,0 +1,122 @@
+using System.Buffers.Binary;
+using System.Text;
+
+namespace EQLTracker.Core.Memory;
+
+/// <summary>
+/// Minimal PE32+ (64-bit) parser for reading .text, .rdata, and .data sections from eqgame.exe.
+/// </summary>
+public sealed class PeImage
+{
+    public sealed record Section(string Name, int VirtualAddress, int VirtualSize, int RawOffset, int RawSize, byte[] Data);
+
+    public IReadOnlyDictionary<string, Section> Sections { get; }
+    public int SizeOfImage { get; }
+
+    public Section Text => Sections[".text"];
+    public Section RData => Sections[".rdata"];
+    public Section Data => Sections[".data"];
+
+    private PeImage(int sizeOfImage, Dictionary<string, Section> sections)
+    {
+        SizeOfImage = sizeOfImage;
+        Sections = sections;
+    }
+
+    public static PeImage LoadFromFile(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var ms = new MemoryStream();
+        stream.CopyTo(ms);
+        return Parse(ms.ToArray());
+    }
+
+    public static PeImage Parse(byte[] blob)
+    {
+        if (blob.Length < 0x100 || blob[0] != (byte)'M' || blob[1] != (byte)'Z')
+            throw new InvalidDataException("Not a valid MZ/PE file.");
+
+        int eLfanew = BinaryPrimitives.ReadInt32LittleEndian(blob.AsSpan(0x3C, 4));
+        if (eLfanew < 0 || (long)eLfanew + 24L + 60L > blob.Length)
+            throw new InvalidDataException("Invalid PE header offset.");
+
+        if (blob[eLfanew] != (byte)'P' || blob[eLfanew + 1] != (byte)'E' ||
+            blob[eLfanew + 2] != 0 || blob[eLfanew + 3] != 0)
+            throw new InvalidDataException("Missing PE signature.");
+
+        ushort magic = BinaryPrimitives.ReadUInt16LittleEndian(blob.AsSpan(eLfanew + 24, 2));
+        if (magic != 0x20B)
+            throw new InvalidDataException("Only 64-bit PE32+ executables are supported.");
+
+        int nSections = BinaryPrimitives.ReadUInt16LittleEndian(blob.AsSpan(eLfanew + 6, 2));
+        int optHeaderSize = BinaryPrimitives.ReadUInt16LittleEndian(blob.AsSpan(eLfanew + 20, 2));
+        if (optHeaderSize < 60 || (long)eLfanew + 24L + optHeaderSize > blob.Length)
+            throw new InvalidDataException("Invalid optional header size.");
+
+        int sizeOfImage = BinaryPrimitives.ReadInt32LittleEndian(blob.AsSpan(eLfanew + 24 + 56, 4));
+
+        int off = eLfanew + 24 + optHeaderSize;
+        var sections = new Dictionary<string, Section>(StringComparer.Ordinal);
+        for (int i = 0; i < nSections && off + 40 <= blob.Length; i++, off += 40)
+        {
+            var nameSpan = blob.AsSpan(off, 8);
+            int nul = nameSpan.IndexOf((byte)0);
+            if (nul >= 0) nameSpan = nameSpan[..nul];
+            string name = Encoding.ASCII.GetString(nameSpan);
+
+            int vsize = BinaryPrimitives.ReadInt32LittleEndian(blob.AsSpan(off + 8, 4));
+            int va = BinaryPrimitives.ReadInt32LittleEndian(blob.AsSpan(off + 12, 4));
+            int rsize = BinaryPrimitives.ReadInt32LittleEndian(blob.AsSpan(off + 16, 4));
+            int roff = BinaryPrimitives.ReadInt32LittleEndian(blob.AsSpan(off + 20, 4));
+
+            if (va < 0 || vsize < 0 || roff < 0 || rsize < 0 || roff > blob.Length)
+                throw new InvalidDataException($"Invalid section bounds for {name}.");
+
+            int copyLen = Math.Min(rsize, blob.Length - roff);
+            byte[] secBytes = copyLen > 0 ? blob.AsSpan(roff, copyLen).ToArray() : [];
+            sections[name] = new Section(name, va, vsize, roff, rsize, secBytes);
+        }
+
+        if (!sections.ContainsKey(".text") || !sections.ContainsKey(".rdata") || !sections.ContainsKey(".data"))
+            throw new InvalidDataException("PE image is missing required .text, .rdata, or .data section.");
+
+        return new PeImage(sizeOfImage, sections);
+    }
+
+    public bool IsInDataSection(int rva)
+    {
+        var d = Data;
+        return rva >= 0 &&
+               (long)rva >= d.VirtualAddress &&
+               (long)rva < (long)d.VirtualAddress + Math.Max((long)d.VirtualSize, d.RawSize);
+    }
+
+    public int? FindAsciiStringRva(string exactText)
+    {
+        var r = RData;
+        byte[] needle = new byte[exactText.Length + 1];
+        Encoding.ASCII.GetBytes(exactText, needle);
+        needle[^1] = 0;
+
+        int idx = r.Data.AsSpan().IndexOf(needle);
+        return idx >= 0 ? r.VirtualAddress + idx : null;
+    }
+
+    public List<int> FindRipLeaXrefs(int targetRva)
+    {
+        var t = Text;
+        var bytes = t.Data;
+        var hits = new List<int>();
+        for (int i = 0; i <= bytes.Length - 7; i++)
+        {
+            byte b0 = bytes[i];
+            if ((b0 == 0x48 || b0 == 0x4C) && bytes[i + 1] == 0x8D && (bytes[i + 2] & 0xC7) == 0x05)
+            {
+                int disp = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(i + 3, 4));
+                if (t.VirtualAddress + i + 7 + disp == targetRva)
+                    hits.Add(i);
+            }
+        }
+        return hits;
+    }
+}

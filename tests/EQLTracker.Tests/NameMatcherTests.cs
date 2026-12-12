@@ -1,0 +1,38 @@
+using EQLTracker.Core.Tracking;
+using Xunit;
+
+namespace EQLTracker.Tests;
+
+public sealed class NameMatcherTests
+{
+    [Fact]
+    public void FoldAndPlain_HandleUnderscoresAndTrailingDigits()
+    {
+        Assert.Equal("a lion01", NameMatcher.FoldName("a_lion01"));
+        Assert.Equal("a lion", NameMatcher.PlainName("a_lion01"));
+        Assert.Equal("a lion", NameMatcher.PlainFromFolded("a lion01"));
+        Assert.Equal("a lioness", NameMatcher.PlainName("a_lioness02"));
+        Assert.Equal("a lion", NameMatcher.SelectLabel("a lion", "a_lion01", "display"));
+        Assert.Equal("a_lion01", NameMatcher.SelectLabel("a lion", "a_lion01", "internal"));
+    }
+
+    [Fact]
+    public void NameMeets_MatchesDisplayOrInternalWithDigitRules()
+    {
+        Assert.True(NameMatcher.NameMeets("a lion", "a_lion01", "a lion"));
+        Assert.True(NameMatcher.NameMeets("a lion", "a_lion01", "a_lion01"));
+        Assert.False(NameMatcher.NameMeets("a lion", "a_lion02", "a lion01"));
+        Assert.False(NameMatcher.NameMeets("a lioness", "a_lioness01", "a lion"));
+        Assert.True(NameMatcher.NameMeets("Lord Nagafen", "Lord_Nagafen", "lord nagafen"));
+    }
+
+    [Fact]
+    public void ParseTargetInputs_SupportsFullWidthSeparatorsAndRejectsBlankUnderscores()
+    {
+        var parsedTargets = NameMatcher.ParseTargetInputs("a_lion01，a_lion02；Quillmane\n___");
+        Assert.Equal(["a_lion01", "a_lion02", "Quillmane"], parsedTargets);
+
+        Assert.True(NameMatcher.NameContains("an ancient cyclops", "an_ancient_cyclops00", "CYCLOPS"));
+        Assert.False(NameMatcher.NameContains("a bat", "a_bat01", "___"));
+    }
+}

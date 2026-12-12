@@ -1,0 +1,15 @@
+<Application x:Class="EQLTracker.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnMainWindowClose">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- Index 0: Palette dictionary swapped live by ThemeManager -->
+                <ResourceDictionary/>
+                <!-- Index 1: Component styles -->
+                <ResourceDictionary Source="UI/Themes/Styles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

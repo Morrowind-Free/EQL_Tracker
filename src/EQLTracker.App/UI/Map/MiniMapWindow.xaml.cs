@@ -1,0 +1,295 @@
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Media3D;
+using EQLTracker.App.Platform;
+using EQLTracker.Core.Config;
+using EQLTracker.Core.Localization;
+using EQLTracker.Core.Map;
+using EQLTracker.Core.Tracking;
+
+namespace EQLTracker.App.UI.Map;
+
+public partial class MiniMapWindow : Window
+{
+    private readonly EqMapLoader _mapLoader = new();
+    private AppSettings _settings;
+    private TrackerUiSnapshot? _latestSnapshot;
+    private bool _syncing;
+    private bool _emittingSettings;
+    private bool _allowClose;
+    private string _appliedLanguage = string.Empty;
+    private string _loadedGameDir = string.Empty;
+    private string _loadedMapGameDir = string.Empty;
+    private string _loadedZoneFile = string.Empty;
+    private string _loadedPack = string.Empty;
+    private EqMapData? _currentMap;
+
+    public event Action<AppSettings>? SettingsChanged;
+    public event Action<SpawnRow>? SpawnToggled;
+    public event Action<string>? TrackedHitUntracked;
+    public event Action? ClosedByUser;
+
+    public MiniMapWindow(AppSettings settings)
+    {
+        InitializeComponent();
+        _settings = settings.Clamp();
+
+        OverlayFocusBehavior.Attach(this);
+
+        MapCanvas.ZoomChanged += z => UpdateSettings(_settings with { MiniMapZoom = z });
+        MapCanvas.AutoCenterDisabled += () =>
+        {
+            UpdateSettings(_settings with { MiniMapAutoCenter = false });
+            SyncControls();
+        };
+        MapCanvas.SpawnClicked += row => SpawnToggled?.Invoke(row);
+        MapCanvas.TrackedHitClicked += label => TrackedHitUntracked?.Invoke(label);
+
+        ApplyGeometry();
+        SyncControls();
+        ApplyLocalization();
+
+        LocationChanged += (_, _) => SaveGeometry();
+        SizeChanged += (_, _) => SaveGeometry();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible && _latestSnapshot is not null)
+                Update(_latestSnapshot);
+        };
+        Closing += OnClosing;
+    }
+
+    public void ApplySettingsExternal(AppSettings settings)
+    {
+        if (_emittingSettings) return;
+        _settings = settings.Clamp();
+        Topmost = _settings.Topmost;
+        SyncControls();
+        if (!string.Equals(_appliedLanguage, _settings.Language, StringComparison.Ordinal))
+            ApplyLocalization();
+        if (_latestSnapshot is not null)
+            Update(_latestSnapshot);
+    }
+
+    public void Update(TrackerUiSnapshot snap)
+    {
+        _latestSnapshot = snap;
+        if (!IsVisible) return;
+
+        string lang = _settings.Language;
+
+        if (snap.State != TrackerConnectionState.Connected)
+        {
+            UiHelpers.SetTextIfChanged(TitleZoneText, Strings.Get("MiniMapTitle", lang));
+            UiHelpers.SetVisibilityIfChanged(NoMapText, Visibility.Collapsed);
+            MapCanvas.SetMapData(null, _settings.Theme == "Light");
+            MapCanvas.UpdateFrame(false, 0, 0, 0, [], [], _settings.NameMode, _settings.MiniMapShowLabels, _settings.MiniMapShowAllSpawns, _settings.MiniMapAutoCenter, _settings.MiniMapZoom);
+            return;
+        }
+
+        string zoneTitle = snap.EffectiveZoneName;
+        UiHelpers.SetTextIfChanged(TitleZoneText, !string.IsNullOrEmpty(zoneTitle) ? zoneTitle : Strings.Get("MiniMapTitle", lang));
+
+        if (!string.Equals(_loadedGameDir, snap.GameDir, StringComparison.OrdinalIgnoreCase))
+        {
+            _loadedGameDir = snap.GameDir;
+            _syncing = true;
+            try
+            {
+                var packs = EqMapLoader.DiscoverPacks(_loadedGameDir);
+                PackCombo.ItemsSource = packs;
+                PackCombo.SelectedItem = packs.FirstOrDefault(p => string.Equals(p, _settings.MiniMapPack, StringComparison.OrdinalIgnoreCase))
+                                         ?? packs[0];
+            }
+            finally
+            {
+                _syncing = false;
+            }
+        }
+
+        string effectivePack = PackCombo.SelectedItem as string ?? _settings.MiniMapPack;
+        if (!string.Equals(_loadedMapGameDir, snap.GameDir, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(_loadedZoneFile, snap.ZoneFile, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(_loadedPack, effectivePack, StringComparison.OrdinalIgnoreCase))
+        {
+            _loadedMapGameDir = snap.GameDir;
+            _loadedZoneFile = snap.ZoneFile;
+            _loadedPack = effectivePack;
+            _currentMap = _mapLoader.LoadZone(snap.GameDir, _loadedPack, _loadedZoneFile);
+        }
+
+        bool hasMap = _currentMap is not null && !_currentMap.IsEmpty;
+        UiHelpers.SetVisibilityIfChanged(NoMapText, hasMap ? Visibility.Collapsed : Visibility.Visible);
+        MapCanvas.SetMapData(_currentMap, _settings.Theme == "Light");
+        MapCanvas.UpdateFrame(
+            true,
+            snap.PlayerY,
+            snap.PlayerX,
+            snap.Heading,
+            snap.Rows,
+            snap.Hits,
+            _settings.NameMode,
+            _settings.MiniMapShowLabels,
+            _settings.MiniMapShowAllSpawns,
+            _settings.MiniMapAutoCenter,
+            _settings.MiniMapZoom);
+    }
+
+    public void ForceClose()
+    {
+        _allowClose = true;
+        Close();
+    }
+
+    private void ApplyGeometry()
+    {
+        Width = _settings.MiniMapWidth;
+        Height = _settings.MiniMapHeight;
+        Topmost = _settings.Topmost;
+        if (_settings.MiniMapLeft is double l && _settings.MiniMapTop is double t && UiHelpers.IsOnAnyScreen(l, t))
+        {
+            Left = l;
+            Top = t;
+        }
+        else
+        {
+            var area = SystemParameters.WorkArea;
+            Left = area.Left + 24;
+            Top = area.Top + 60;
+        }
+    }
+
+    public void ResetPositionIfOffScreen()
+    {
+        if (!UiHelpers.IsOnAnyScreen(Left, Top))
+        {
+            var area = SystemParameters.WorkArea;
+            Left = area.Left + 24;
+            Top = area.Top + 60;
+            SaveGeometry();
+        }
+    }
+
+    private void SaveGeometry()
+    {
+        if (!IsLoaded || _syncing) return;
+        UpdateSettings(_settings with { MiniMapLeft = Left, MiniMapTop = Top, MiniMapWidth = Width, MiniMapHeight = Height });
+    }
+
+    private void SyncControls()
+    {
+        _syncing = true;
+        try
+        {
+            BtnAutoCenter.IsChecked = _settings.MiniMapAutoCenter;
+            BtnLabels.IsChecked = _settings.MiniMapShowLabels;
+            BtnAllSpawns.IsChecked = _settings.MiniMapShowAllSpawns;
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private void ApplyLocalization()
+    {
+        string lang = _settings.Language;
+        _appliedLanguage = lang;
+        BtnAutoCenter.Content = Strings.Get("MiniMapAutoCenter", lang);
+        BtnAutoCenter.ToolTip = Strings.Get("TipMiniMapCenter", lang);
+        BtnLabels.Content = Strings.Get("MiniMapLabels", lang);
+        BtnLabels.ToolTip = Strings.Get("TipMiniMapLabels", lang);
+        BtnAllSpawns.Content = Strings.Get("MiniMapAllSpawns", lang);
+        BtnAllSpawns.ToolTip = Strings.Get("TipMiniMapAll", lang);
+        BtnClose.ToolTip = Strings.Get("TipCloseMiniMap", lang);
+        ResizeThumb.ToolTip = Strings.Get("TipResize", lang);
+        PackCombo.ToolTip = Strings.Get("TipMiniMapPack", lang);
+        NoMapText.Text = Strings.Get("MiniMapNoMap", lang);
+        FooterHintText.Text = Strings.Get("MiniMapHint", lang);
+    }
+
+    private void UpdateSettings(AppSettings updated)
+    {
+        _settings = updated.Clamp();
+        _emittingSettings = true;
+        try
+        {
+            SettingsChanged?.Invoke(_settings);
+        }
+        finally
+        {
+            _emittingSettings = false;
+        }
+    }
+
+    private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject dep &&
+            (UiHelpers.HasAncestor<ButtonBase>(dep) || UiHelpers.HasAncestor<ComboBox>(dep)))
+            return;
+        if (e.LeftButton == MouseButtonState.Pressed)
+        {
+            try { DragMove(); }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    private void ResizeThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        Width = Math.Clamp(Width + e.HorizontalChange, MinWidth, 1200);
+        Height = Math.Clamp(Height + e.VerticalChange, MinHeight, 1200);
+    }
+
+    private void BtnAutoCenter_Click(object sender, RoutedEventArgs e)
+    {
+        bool next = !_settings.MiniMapAutoCenter;
+        UpdateSettings(_settings with { MiniMapAutoCenter = next });
+        SyncControls();
+        if (next) MapCanvas.CenterOnPlayer();
+        if (_latestSnapshot is not null) Update(_latestSnapshot);
+    }
+
+    private void BtnLabels_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateSettings(_settings with { MiniMapShowLabels = !_settings.MiniMapShowLabels });
+        SyncControls();
+        if (_latestSnapshot is not null) Update(_latestSnapshot);
+    }
+
+    private void BtnAllSpawns_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateSettings(_settings with { MiniMapShowAllSpawns = !_settings.MiniMapShowAllSpawns });
+        SyncControls();
+        if (_latestSnapshot is not null) Update(_latestSnapshot);
+    }
+
+    private void PackCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncing) return;
+        if (PackCombo.SelectedItem is string pack)
+        {
+            UpdateSettings(_settings with { MiniMapPack = pack });
+            if (_latestSnapshot is not null) Update(_latestSnapshot);
+        }
+    }
+
+    private void BtnClose_Click(object sender, RoutedEventArgs e)
+    {
+        Hide();
+        ClosedByUser?.Invoke();
+    }
+
+    private void OnClosing(object? sender, CancelEventArgs e)
+    {
+        if (!_allowClose)
+        {
+            e.Cancel = true;
+            Hide();
+            ClosedByUser?.Invoke();
+        }
+    }
+}

@@ -1,0 +1,306 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Media;
+using EQLTracker.Core.Localization;
+using EQLTracker.Core.Memory;
+using EQLTracker.Core.Tracking;
+
+namespace EQLTracker.App.UI.ViewModels;
+
+public abstract class ObservableItem : INotifyPropertyChanged
+{
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    protected bool SetField<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return false;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        return true;
+    }
+}
+
+public sealed class SpawnItemVm : ObservableItem
+{
+    private bool _isTracked;
+    private string _levelText = string.Empty;
+    private string _directionText = string.Empty;
+    private string _distanceText = string.Empty;
+    private string _displayLabel = string.Empty;
+    private string _coordsText = string.Empty;
+    private Brush _rowBg = Brushes.Transparent;
+    private Brush _accentRuleBrush = Brushes.Transparent;
+    private Brush _starBrush = Brushes.Gray;
+    private Brush _kindDotBrush = Brushes.Gray;
+    private FontWeight _nameWeight = FontWeights.Normal;
+
+    private bool _hasInitialized;
+    private int _lastLevel = int.MinValue;
+    private DirectionSlice _lastSlice;
+    private VerticalPitch _lastPitch;
+    private int _lastDistInt = int.MinValue;
+    private int _lastYInt = int.MinValue;
+    private int _lastXInt = int.MinValue;
+    private int _lastZInt = int.MinValue;
+    private string _lastLang = string.Empty;
+    private string _lastNameMode = string.Empty;
+    private int _lastThemeVersion = int.MinValue;
+    private SpawnKind _lastKind;
+    private bool _lastTracked;
+
+    public uint SpawnId { get; }
+
+    public SpawnItemVm(uint spawnId) => SpawnId = spawnId;
+
+    public SpawnRow Row { get; private set; } = null!;
+    public bool IsTracked { get => _isTracked; private set => SetField(ref _isTracked, value); }
+    public string LevelText { get => _levelText; private set => SetField(ref _levelText, value); }
+    public string DirectionText { get => _directionText; private set => SetField(ref _directionText, value); }
+    public string DistanceText { get => _distanceText; private set => SetField(ref _distanceText, value); }
+    public string DisplayLabel { get => _displayLabel; private set => SetField(ref _displayLabel, value); }
+    public string CoordsText { get => _coordsText; private set => SetField(ref _coordsText, value); }
+    public Brush RowBg { get => _rowBg; private set => SetField(ref _rowBg, value); }
+    public Brush AccentRuleBrush { get => _accentRuleBrush; private set => SetField(ref _accentRuleBrush, value); }
+    public Brush StarBrush { get => _starBrush; private set => SetField(ref _starBrush, value); }
+    public Brush KindDotBrush { get => _kindDotBrush; private set => SetField(ref _kindDotBrush, value); }
+    public FontWeight NameWeight { get => _nameWeight; private set => SetField(ref _nameWeight, value); }
+
+    public void UpdateFromRow(
+        SpawnRow row,
+        bool isTracked,
+        string nameMode,
+        string lang,
+        int themeVersion,
+        Brush rowBg,
+        Brush accentRuleBrush,
+        Brush starBrush,
+        Brush kindDotBrush)
+    {
+        Row = row;
+        bool init = !_hasInitialized;
+
+        if (init || row.Level != _lastLevel)
+        {
+            _lastLevel = row.Level;
+            LevelText = row.Level > 0 ? $"Lv{row.Level}" : "—";
+        }
+
+        if (init || row.Direction.Slice != _lastSlice || row.Direction.Pitch != _lastPitch ||
+            !string.Equals(lang, _lastLang, StringComparison.Ordinal))
+        {
+            _lastSlice = row.Direction.Slice;
+            _lastPitch = row.Direction.Pitch;
+            DirectionText = $"{row.Direction.ArrowGlyph} {Strings.DirectionPhrase(row.Direction, lang)}";
+        }
+
+        int distInt = (int)Math.Round(row.Distance);
+        if (init || distInt != _lastDistInt)
+        {
+            _lastDistInt = distInt;
+            DistanceText = $"{distInt}";
+        }
+
+        string label = row.Label(nameMode);
+        if (init || !string.Equals(nameMode, _lastNameMode, StringComparison.Ordinal) ||
+            !string.Equals(_displayLabel, label, StringComparison.Ordinal))
+        {
+            _lastNameMode = nameMode;
+            DisplayLabel = label;
+        }
+
+        int yI = (int)Math.Round(row.Y);
+        int xI = (int)Math.Round(row.X);
+        int zI = (int)Math.Round(row.Z);
+        if (init || yI != _lastYInt || xI != _lastXInt || zI != _lastZInt)
+        {
+            _lastYInt = yI;
+            _lastXInt = xI;
+            _lastZInt = zI;
+            CoordsText = $"{yI}, {xI}, {zI}";
+        }
+
+        if (init || isTracked != _lastTracked || row.Kind != _lastKind || themeVersion != _lastThemeVersion)
+        {
+            _lastTracked = isTracked;
+            _lastKind = row.Kind;
+            _lastThemeVersion = themeVersion;
+            IsTracked = isTracked;
+            RowBg = rowBg;
+            AccentRuleBrush = accentRuleBrush;
+            StarBrush = starBrush;
+            KindDotBrush = kindDotBrush;
+            NameWeight = isTracked ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+
+        _lastLang = lang;
+        _hasInitialized = true;
+    }
+}
+
+public sealed class TrackedHitVm : ObservableItem
+{
+    private string _untrackKey = string.Empty;
+    private string _directionText = string.Empty;
+    private string _distanceText = string.Empty;
+    private string _nameText = string.Empty;
+    private string _locText = string.Empty;
+    private string _copyTooltip = string.Empty;
+    private string _untrackTooltip = string.Empty;
+
+    private bool _hasInitialized;
+    private DirectionSlice _lastSlice;
+    private VerticalPitch _lastPitch;
+    private int _lastDistInt = int.MinValue;
+    private int _lastYCentis = int.MinValue;
+    private int _lastXCentis = int.MinValue;
+    private int _lastZCentis = int.MinValue;
+    private int _lastLevel = int.MinValue;
+    private string _lastRawLabel = string.Empty;
+    private string _lastLang = string.Empty;
+
+    public uint SpawnId { get; }
+
+    public TrackedHitVm(uint spawnId) => SpawnId = spawnId;
+
+    public string UntrackKey { get => _untrackKey; private set => SetField(ref _untrackKey, value); }
+    public string DirectionText { get => _directionText; private set => SetField(ref _directionText, value); }
+    public string DistanceText { get => _distanceText; private set => SetField(ref _distanceText, value); }
+    public string NameText { get => _nameText; private set => SetField(ref _nameText, value); }
+    public string LocText { get => _locText; private set => SetField(ref _locText, value); }
+    public string CopyTooltip { get => _copyTooltip; private set => SetField(ref _copyTooltip, value); }
+    public string UntrackTooltip { get => _untrackTooltip; private set => SetField(ref _untrackTooltip, value); }
+
+    public void UpdateFromHit(TrackedHit hit, string nameMode, string lang, string copyTooltip, string untrackTooltip)
+    {
+        bool init = !_hasInitialized;
+        UntrackKey = string.IsNullOrEmpty(hit.MatchedEntryKey) ? hit.MatchedLabel : hit.MatchedEntryKey;
+
+        if (init || hit.Direction.Slice != _lastSlice || hit.Direction.Pitch != _lastPitch ||
+            !string.Equals(lang, _lastLang, StringComparison.Ordinal))
+        {
+            _lastSlice = hit.Direction.Slice;
+            _lastPitch = hit.Direction.Pitch;
+            DirectionText = $"{hit.Direction.ArrowGlyph} {Strings.DirectionPhrase(hit.Direction, lang)}";
+        }
+
+        int distInt = (int)Math.Round(hit.Distance);
+        if (init || distInt != _lastDistInt)
+        {
+            _lastDistInt = distInt;
+            DistanceText = $"{distInt}";
+        }
+
+        string rawName = hit.Label(nameMode);
+        if (init || hit.Level != _lastLevel || !string.Equals(rawName, _lastRawLabel, StringComparison.Ordinal))
+        {
+            _lastLevel = hit.Level;
+            _lastRawLabel = rawName;
+            NameText = hit.Level > 0 ? $"Lv{hit.Level} {rawName}" : rawName;
+        }
+
+        int yc = (int)Math.Round(hit.Y * 100.0);
+        int xc = (int)Math.Round(hit.X * 100.0);
+        int zc = (int)Math.Round(hit.Z * 100.0);
+        if (init || yc != _lastYCentis || xc != _lastXCentis || zc != _lastZCentis)
+        {
+            _lastYCentis = yc;
+            _lastXCentis = xc;
+            _lastZCentis = zc;
+            LocText = $"{hit.Y:F2}, {hit.X:F2}, {hit.Z:F2}";
+        }
+
+        CopyTooltip = copyTooltip;
+        UntrackTooltip = untrackTooltip;
+        _lastLang = lang;
+        _hasInitialized = true;
+    }
+}
+
+public sealed class MissingTrackedVm : ObservableItem
+{
+    private string _display = string.Empty;
+    private string _untrackTooltip = string.Empty;
+
+    public string EntryKey { get; }
+
+    public MissingTrackedVm(string entryKey) => EntryKey = entryKey;
+
+    public string Display { get => _display; private set => SetField(ref _display, value); }
+    public string UntrackTooltip { get => _untrackTooltip; private set => SetField(ref _untrackTooltip, value); }
+
+    public void UpdateFrom(string display, string untrackTooltip)
+    {
+        Display = display;
+        UntrackTooltip = untrackTooltip;
+    }
+}
+
+public static class CollectionReconciler
+{
+    /// <summary>
+    /// Reconciles an ObservableCollection in place by key, reusing existing VM instances
+    /// so WPF never tears down live visual containers or buttons during 250ms ticks.
+    /// </summary>
+    public static void Sync<TVm, TSpec, TKey>(
+        ObservableCollection<TVm> target,
+        IReadOnlyList<TSpec> incoming,
+        Func<TVm, TKey> vmKey,
+        Func<TSpec, TKey> specKey,
+        Func<TKey, TVm> createVm,
+        Action<TVm, TSpec> updateVm) where TKey : notnull
+    {
+        var incomingKeys = new HashSet<TKey>(incoming.Count);
+        foreach (var spec in incoming)
+            incomingKeys.Add(specKey(spec));
+
+        for (int i = target.Count - 1; i >= 0; i--)
+        {
+            if (!incomingKeys.Contains(vmKey(target[i])))
+                target.RemoveAt(i);
+        }
+
+        var existingByKey = new Dictionary<TKey, TVm>(target.Count);
+        foreach (var vm in target)
+            existingByKey[vmKey(vm)] = vm;
+
+        var processed = new HashSet<TKey>(incoming.Count);
+        int dst = 0;
+        for (int i = 0; i < incoming.Count; i++)
+        {
+            var spec = incoming[i];
+            var key = specKey(spec);
+            if (!processed.Add(key))
+                continue;
+
+            if (existingByKey.TryGetValue(key, out var vm))
+            {
+                updateVm(vm, spec);
+                if (dst >= target.Count || !EqualityComparer<TKey>.Default.Equals(vmKey(target[dst]), key))
+                {
+                    int currentIdx = -1;
+                    for (int j = dst + 1; j < target.Count; j++)
+                    {
+                        if (EqualityComparer<TKey>.Default.Equals(vmKey(target[j]), key))
+                        {
+                            currentIdx = j;
+                            break;
+                        }
+                    }
+                    if (currentIdx > dst)
+                        target.Move(currentIdx, dst);
+                }
+            }
+            else
+            {
+                var created = createVm(key);
+                updateVm(created, spec);
+                target.Insert(dst, created);
+                existingByKey[key] = created;
+            }
+            dst++;
+        }
+    }
+}

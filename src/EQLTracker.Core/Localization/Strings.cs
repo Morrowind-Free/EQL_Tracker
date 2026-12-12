@@ -1,0 +1,199 @@
+using EQLTracker.Core.Memory;
+using EQLTracker.Core.Tracking;
+
+namespace EQLTracker.Core.Localization;
+
+public static class Strings
+{
+    public static bool IsEnglish(string lang) =>
+        string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase);
+
+    public static string KindLabel(SpawnKind kind, string lang)
+    {
+        bool en = IsEnglish(lang);
+        return kind switch
+        {
+            SpawnKind.Mob => en ? "NPC" : "怪/NPC",
+            SpawnKind.Player => en ? "Player" : "玩家",
+            SpawnKind.Pet => en ? "Pet" : "宠",
+            _ => "?",
+        };
+    }
+
+    public static string DirectionPhrase(RelativeDirection dir, string lang)
+    {
+        bool en = IsEnglish(lang);
+        if (dir.Pitch == VerticalPitch.DirectlyAbove) return en ? "Directly Above" : "正上方";
+        if (dir.Pitch == VerticalPitch.DirectlyBelow) return en ? "Directly Below" : "正下方";
+
+        string baseDir = (dir.Slice, en) switch
+        {
+            (DirectionSlice.Ahead, false) => "正前方",
+            (DirectionSlice.AheadRight, false) => "右前方",
+            (DirectionSlice.Right, false) => "右方",
+            (DirectionSlice.BackRight, false) => "右后方",
+            (DirectionSlice.Behind, false) => "正后方",
+            (DirectionSlice.BackLeft, false) => "左后方",
+            (DirectionSlice.Left, false) => "左方",
+            (DirectionSlice.AheadLeft, false) => "左前方",
+            (DirectionSlice.Ahead, true) => "Ahead",
+            (DirectionSlice.AheadRight, true) => "Ahead-R",
+            (DirectionSlice.Right, true) => "Right",
+            (DirectionSlice.BackRight, true) => "Back-R",
+            (DirectionSlice.Behind, true) => "Behind",
+            (DirectionSlice.BackLeft, true) => "Back-L",
+            (DirectionSlice.Left, true) => "Left",
+            (DirectionSlice.AheadLeft, true) => "Ahead-L",
+            _ => en ? "Ahead" : "正前方",
+        };
+
+        return dir.Pitch switch
+        {
+            VerticalPitch.Above => en ? $"{baseDir} ↑" : $"{baseDir}上方",
+            VerticalPitch.Below => en ? $"{baseDir} ↓" : $"{baseDir}下方",
+            _ => baseDir,
+        };
+    }
+
+    public static string RowTooltip(SpawnRow row, string lang)
+    {
+        bool en = IsEnglish(lang);
+        string kind = KindLabel(row.Kind, lang);
+        return en
+            ? $"{row.DisplayName} ({row.InternalName})\nType: {kind}  ID: {row.SpawnId}  Lv{row.Level}  HP: {row.HpPercent}%\nLoc: {row.Y:F2}, {row.X:F2}, {row.Z:F2}"
+            : $"{row.DisplayName} ({row.InternalName})\n类型: {kind}  ID: {row.SpawnId}  Lv{row.Level}  血量: {row.HpPercent}%\n坐标: {row.Y:F2}, {row.X:F2}, {row.Z:F2}";
+    }
+
+    public static (string Title, string Body) StatusText(TrackerConnectionState state, string lang)
+    {
+        var (titleKey, bodyKey) = state switch
+        {
+            TrackerConnectionState.WaitingForGame => ("WaitingForGameTitle", "WaitingForGameBody"),
+            TrackerConnectionState.AccessDenied => ("AccessDeniedTitle", "AccessDeniedBody"),
+            TrackerConnectionState.LocatingMemory => ("LocatingTitle", "LocatingBody"),
+            TrackerConnectionState.LocateFailed => ("LocateFailedTitle", "LocateFailedBody"),
+            _ => ("WaitingForWorldTitle", "WaitingForWorldBody"),
+        };
+        return (Get(titleKey, lang), Get(bodyKey, lang));
+    }
+
+    public static string Get(string key, string lang)
+    {
+        bool en = IsEnglish(lang);
+        return key switch
+        {
+            "WaitingForGameTitle" => en ? "Waiting for EverQuest Legends..." : "等待游戏启动...",
+            "WaitingForGameBody" => en
+                ? "Launch EverQuest Legends (eqgame.exe). The tracker will attach and locate memory automatically."
+                : "请启动 EverQuest Legends (eqgame.exe)，程序会自动识别进程并完成内存定位。",
+            "AccessDeniedTitle" => en ? "Administrator Permission Needed" : "需要管理员权限读取游戏进程",
+            "AccessDeniedBody" => en
+                ? "eqgame.exe is running elevated. Relaunch EQL Tracker as Administrator to read its memory (strictly read-only)."
+                : "检测到游戏以管理员权限运行。请以管理员身份重启本程序以进行只读内存读取。",
+            "RelaunchAdmin" => en ? "Relaunch as Admin" : "以管理员身份重启",
+            "LocatingTitle" => en ? "Locating Memory Layout..." : "正在自动定位内存偏移...",
+            "LocatingBody" => en
+                ? "Scanning eqgame.exe signatures. Results are cached per client build."
+                : "正在扫描 eqgame.exe 代码特征，完成后将按版本哈希自动缓存。",
+            "WaitingForWorldTitle" => en ? "Waiting for Character & Zone..." : "等待进入游戏世界...",
+            "WaitingForWorldBody" => en
+                ? "Game detected and offsets ready. Log into a character or finish zoning to display live spawns."
+                : "已连接客户端并完成定位。请登录角色或等待读区完成，数据将自动刷新。",
+            "LocateFailedTitle" => en ? "Automatic Memory Locate Failed" : "自动内存定位失败",
+            "LocateFailedBody" => en
+                ? "Could not match client offsets automatically. Log into the world and click Retry."
+                : "未能自动匹配当前客户端偏移。请确保角色已进入世界后点击重试。",
+            "RetryLocate" => en ? "Retry Locate" : "重试定位",
+            "PublicZone" => en ? "Public" : "公共层",
+            "InstanceZone" => en ? "Instance" : "私人本",
+            "TrackedHeader" => en ? "Tracking" : "正在跟踪",
+            "ClearTracked" => en ? "Clear" : "清空",
+            "WaitingSpawn" => en ? "Waiting:" : "等待刷新:",
+            "SearchPlaceholder" => en ? "Filter name (contain)..." : "搜索包含名称...",
+            "DisplayName" => en ? "Display" : "界面名",
+            "InternalName" => en ? "Internal" : "内部名",
+            "KindMob" => en ? "NPC" : "怪/NPC",
+            "KindPlayer" => en ? "Player" : "玩家",
+            "KindPet" => en ? "Pet" : "宠",
+            "OnlyTracked" => en ? "Tracked" : "仅跟踪",
+            "SortDist" => en ? "Dist" : "距离",
+            "SortLevel" => en ? "Lv" : "等级",
+            "SortName" => en ? "Name" : "名字",
+            "PinnedTop" => en ? "Pin ★" : "置顶",
+            "ColLevel" => "Lv",
+            "ColDir" => en ? "Dir" : "方向",
+            "ColDist" => en ? "Dist" : "距离",
+            "ColName" => en ? "Name" : "名称",
+            "ColCoords" => en ? "Coords (Y, X, Z)" : "坐标 (Y, X, Z)",
+            "ResetFilters" => en ? "Reset" : "重置筛选",
+            "LevelRange" => en ? "Level" : "等级",
+            "DistRange" => en ? "Distance" : "距离",
+            "ExcludeLabel" => en ? "Exclude" : "排除",
+            "EmptyList" => en ? "No spawns match the current filters" : "当前筛选条件下没有目标",
+            "Copied" => en ? "Copied!" : "已复制!",
+            "DegradedNotice" => en ? "Partial offsets (fallback mode)" : "部分偏移使用回退模式",
+            "Opacity" => en ? "Opacity" : "透明度",
+            "TrayShow" => en ? "Show / Hide" : "显示 / 隐藏",
+            "TrayTheme" => en ? "Toggle Light / Dark" : "切换浅色 / 深色主题",
+            "TrayRelocate" => en ? "Re-locate Memory" : "重新定位内存",
+            "TrayResetPos" => en ? "Reset Window Position" : "重置窗口位置",
+            "TrayExit" => en ? "Exit" : "退出",
+            // Tooltips
+            "TipTheme" => en ? "Switch Light / Dark theme" : "切换浅色 / 深色主题",
+            "TipLanguage" => en ? "Switch language (EN / 中)" : "切换语言 (中 / EN)",
+            "TipSound" => en ? "Toggle presence chime" : "提示音开关",
+            "TipOpacity" => en ? "Background opacity" : "背景透明度",
+            "TipPin" => en ? "Toggle always on top" : "窗口置顶开关",
+            "TipCollapse" => en ? "Collapse / Expand mini bar" : "收起 / 展开迷你栏",
+            "TipClose" => en ? "Close EQL Tracker" : "退出程序",
+            "TipCopyLoc" => en ? "Click to copy /loc coordinates" : "点击复制 /loc 坐标",
+            "TipCopyHitLoc" => en ? "Copy coordinates" : "复制坐标",
+            "TipUntrack" => en ? "Stop tracking" : "取消跟踪",
+            "TipAdvFilter" => en ? "Advanced filters" : "高级筛选",
+            "TipSortDir" => en ? "Toggle ascending / descending" : "切换升序 / 降序",
+            "TipPinnedTop" => en ? "Keep tracked targets on top" : "跟踪目标置顶",
+            "TipRelocate" => en ? "Re-locate memory offsets" : "重新定位内存偏移",
+            "TipResize" => en ? "Drag to resize window" : "拖拽调整窗口大小",
+            "TipClearSearch" => en ? "Clear search" : "清空搜索",
+            // Mini-Map
+            "TipMiniMap" => en ? "Open / close standalone mini-map" : "打开 / 关闭独立实时小地图",
+            "MiniMapTitle" => en ? "Mini-Map" : "实时小地图",
+            "MiniMapAutoCenter" => en ? "Center" : "居中",
+            "MiniMapLabels" => en ? "Labels" : "地标",
+            "MiniMapAllSpawns" => en ? "All" : "全目标",
+            "MiniMapNoMap" => en ? "No map file found for this zone" : "未找到当前区域的地图文件",
+            "MiniMapHint" => en ? "Wheel: Zoom · Drag: Pan · Click target: Track · Double-click: Center" : "滚轮缩放 · 拖拽平移 · 点击目标跟踪 · 双击居中",
+            "TipMiniMapCenter" => en ? "Auto-center on player" : "自动跟随玩家居中",
+            "TipMiniMapLabels" => en ? "Show zone map labels" : "显示地图地标文字",
+            "TipMiniMapAll" => en ? "Show all filtered spawns on mini-map" : "在小地图显示所有已过滤目标",
+            "TipMiniMapPack" => en ? "Select map pack folder" : "选择地图包目录",
+            "TrayMiniMap" => en ? "Toggle Mini-Map" : "显示 / 隐藏小地图",
+            "TipCloseMiniMap" => en ? "Close mini-map" : "关闭小地图",
+            "PausedBadge" => en ? "Paused" : "已暂停",
+            "CollapsedPaused" => en ? "Collapsed · Paused" : "已收起 · 暂停刷新",
+            "TrackAddBtn" => en ? "+ Track" : "+ 跟踪",
+            "TipTrackAddBtn" => en
+                ? "Track target by name (works before spawn, saved per zone)"
+                : "按指定名称添加跟踪（未刷出也可蹲守，按区域自动记忆）",
+            "TrackAddPlaceholder" => en
+                ? "Target name (comma-separated, Enter to add)..."
+                : "输入目标名（逗号分隔多个，回车添加）...",
+            "TrackMatchExact" => en ? "Exact" : "精准",
+            "TrackMatchContains" => en ? "Contains" : "包含",
+            "TipTrackMatchExact" => en
+                ? "Exact match (case/underscore/trailing-digit insensitive). Click for Contains"
+                : "当前：精准匹配（忽略大小写/下划线/尾数字）。点击切换为包含模糊匹配",
+            "TipTrackMatchContains" => en
+                ? "Contains match (substring). Click for Exact"
+                : "当前：包含模糊匹配（名称包含输入即命中）。点击切换为精准匹配",
+            "TrackAddConfirm" => en ? "Add" : "添加",
+            "QuickTrackFmt" => en ? "+ Track \"{0}\"" : "+ 跟踪 \"{0}\"",
+            "TipSearchQuickTrack" => en
+                ? "Add search text to tracked targets"
+                : "将当前搜索词加入等待跟踪（按当前匹配模式）",
+            "WaitingCollapsedFmt" => en ? "Waiting ({0})" : "等待刷新 ({0})",
+            "FooterCountFmt" => en ? "Listed {0} / {1}" : "在列 {0} / 总计 {1}",
+            _ => key,
+        };
+    }
+}

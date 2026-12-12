@@ -1,0 +1,37 @@
+name: Bug Report / 问题反馈
+description: Report a bug or memory-locate issue / 报告程序异常或内存定位问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please provide details below so we can reproduce and fix the issue.
+        请填写以下信息，帮助我们快速定位并修复问题。
+  - type: input
+    id: version
+    attributes:
+      label: EQL Tracker Version / 软件版本
+      placeholder: "e.g. v1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows Version / 系统版本
+      placeholder: "e.g. Windows 11 23H2 x64"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? / 问题描述与复现步骤
+      placeholder: "Describe what you observed, current zone, and whether eqgame.exe is running as Admin..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error Log (if any) / 错误日志（如有）
+      description: "Check %LOCALAPPDATA%\\EQL_Tracker\\error.log (do not paste personal paths or sensitive info)."
+      render: text

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>EQLTracker.DocScreenshots</RootNamespace>
+    <AssemblyName>EQLTracker.DocScreenshots</AssemblyName>
+    <StartupObject>EQLTracker.DocScreenshots.Program</StartupObject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="..\..\src\EQLTracker.App\Assets\EQLTracker.ico">
+      <Link>Assets\EQLTracker.ico</Link>
+    </Resource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\EQLTracker.Core\EQLTracker.Core.csproj" />
+    <ProjectReference Include="..\..\src\EQLTracker.App\EQLTracker.App.csproj" />
+  </ItemGroup>
+
+</Project>

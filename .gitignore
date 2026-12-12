@@ -1,0 +1,13 @@
+bin/
+obj/
+dist/
+.vs/
+*.user
+*.suo
+*.DotSettings.user
+TestResults/
+*.zip
+*.sha256
+SHA256SUMS.txt
+.DS_Store
+Thumbs.db

@@ -1,0 +1,16 @@
+name: Feature Request / 功能建议
+description: Suggest an improvement or new feature / 提出新功能或体验优化建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature Description / 功能描述
+      placeholder: "Describe the feature and how it helps EverQuest Legends players..."
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Additional Context / 补充说明或参考截图

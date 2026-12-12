@@ -1,0 +1,14 @@
+<Project>
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Product>EQL Tracker</Product>
+    <Authors>EQL Tracker Contributors</Authors>
+    <Company>EQL Tracker Contributors</Company>
+    <Copyright>Copyright (c) 2026 EQL Tracker Contributors</Copyright>
+    <Description>Lightweight, strictly read-only WPF overlay tracker and real-time mini-map for EverQuest Legends.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+  </PropertyGroup>
+</Project>
