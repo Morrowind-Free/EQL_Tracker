@@ -5,6 +5,18 @@ All notable changes to **EQL Tracker** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-20
+
+### Fixed
+- **Raid / Group Instance Mini-Map Display**: Locate `EQWorldData` and `CurrentZoneId` (`OffWorldData` / `OffZoneId`, with `SpawnZoneId` fallback) to resolve the client's canonical map shortname (`MapZoneFile`) just like `eqgame.exe`'s own map loader, and add multi-candidate fallback resolution in `EqMapLoader` (e.g., `veeshan_eqlraidgroup` → `veeshan`, `permafrosteql` → `permafrost`) while preserving separate per-zone tracking presets.
+
+### Improved
+- **Automatic Memory Re-location on Data Corruption**: Added per-frame `WorldFrameValidator` (validating player header/names/coords, vitals, level distribution, zone strings, and spawn linked-list walk health via `SpawnWalkStats`) and `AutoRelocationMonitor` (3-frame corrupt / 12-frame stuck-incomplete thresholds, source-aware cache-vs-signature recovery, exponential cooldown backoff, and deferred `OffsetCache` persistence until first valid frame). Bumped offset cache `SchemaVersion` to `2`.
+
+### 修复与改进（简体中文摘要）
+- **修复 raid / 副本小地图无法显示**：新增 `EQWorldData` 与 `CurrentZoneId` 内存定位读取客户端权威地图名，并在 `EqMapLoader` 增加多候选回退（如 `veeshan_eqlraidgroup` → `veeshan`、`permafrosteql` → `permafrost`），同时保留原有按区域/副本区分的追踪预设。
+- **确定感知数据错乱时自动重新内存定位**：新增逐帧数据完整性校验（`WorldFrameValidator` + `SpawnWalkStats`）与防抖退避重定位监控（`AutoRelocationMonitor`），过滤错乱帧不推送到界面，首次有效帧后再落盘偏移缓存，并将缓存 Schema 升级为 `v2`。
+
 ## [1.0.0] - 2026-12-12
 
 ### Added
