@@ -35,7 +35,8 @@ public sealed record TrackerUiSnapshot(
     IReadOnlyList<SpawnRow> Rows,
     int TotalLivingCount,
     IReadOnlySet<uint> TrackedSpawnIds,
-    bool IsPartialSnapshot)
+    bool IsPartialSnapshot,
+    string MapZoneFile = "")
 {
     public string EffectiveZoneName =>
         InstanceId != 0 && !string.IsNullOrEmpty(HeldName) ? HeldName : ZoneName;
@@ -50,14 +51,15 @@ public sealed class TrackerEngine : IDisposable
     private readonly OffsetCache _offsetCache = new();
     private readonly PresenceChimeTracker _chimeTracker = new();
     private readonly TrackSet _trackSet = new();
+    private readonly AutoRelocationMonitor _relocationMonitor = new();
     private readonly CancellationTokenSource _cts = new();
     private readonly AutoResetEvent _wakeEvent = new(false);
 
     private AppSettings _settings;
     private Win32ProcessMemory? _process;
     private MemoryOffsets? _offsets;
+    private bool _offsetsPersisted;
     private int _preferredPid;
-    private int _consecutiveInvalidFrames;
     private bool _relocateRequested;
     private bool _pidSwitchRequested;
     private string? _skipSignatureForBuildSha;
@@ -171,9 +173,11 @@ public sealed class TrackerEngine : IDisposable
             EmitRecomputedFromLastState();
     }
 
-    public static string NormalizeZoneKey(string? zoneFile, string? zoneName)
+    public static string NormalizeZoneKey(string? zoneFile, string? zoneName, string? mapZoneFile = null)
     {
-        string raw = !string.IsNullOrWhiteSpace(zoneFile) ? zoneFile : (zoneName ?? string.Empty);
+        string raw = !string.IsNullOrWhiteSpace(zoneFile)
+            ? zoneFile
+            : (!string.IsNullOrWhiteSpace(mapZoneFile) ? mapZoneFile : (zoneName ?? string.Empty));
         return raw.Trim().ToLowerInvariant();
     }
 
@@ -272,6 +276,7 @@ public sealed class TrackerEngine : IDisposable
             _preferredPid = pid;
             _pidSwitchRequested = true;
             _skipSignatureForBuildSha = null;
+            _relocationMonitor.Reset();
             _lastConnected = null;
             _activeZoneKey = string.Empty;
             _hasPendingPreZoneAdds = false;
@@ -288,7 +293,7 @@ public sealed class TrackerEngine : IDisposable
             if (_disposed) return;
             _relocateRequested = true;
             _skipSignatureForBuildSha = null;
-            _consecutiveInvalidFrames = 0;
+            _relocationMonitor.Reset();
             SignalWakeLocked();
         }
     }
@@ -396,7 +401,8 @@ public sealed class TrackerEngine : IDisposable
             {
                 _process = Win32ProcessMemory.Open(target);
                 _offsets = null;
-                _consecutiveInvalidFrames = 0;
+                _offsetsPersisted = false;
+                _relocationMonitor.Reset();
                 _ticksSinceValidation = 0;
                 lock (_sync)
                 {
@@ -430,6 +436,7 @@ public sealed class TrackerEngine : IDisposable
         {
             _offsetCache.Invalidate(_offsets.Build.Sha256);
             _offsets = null;
+            _offsetsPersisted = false;
             _ticksSinceValidation = 0;
         }
 
@@ -443,6 +450,7 @@ public sealed class TrackerEngine : IDisposable
                 if (!forceRelocate && skipSigSha != build.Sha256 && _offsetCache.TryGet(build) is { } cached)
                 {
                     _offsets = cached;
+                    _offsetsPersisted = true;
                 }
                 else
                 {
@@ -458,8 +466,8 @@ public sealed class TrackerEngine : IDisposable
                         return 1200;
                     }
 
-                    _offsetCache.Save(located);
                     _offsets = located;
+                    _offsetsPersisted = false;
                 }
             }
             catch
@@ -474,28 +482,51 @@ public sealed class TrackerEngine : IDisposable
         if (_ticksSinceValidation == 0 || _ticksSinceValidation >= 12)
         {
             var validation = RuntimeFallbackLocator.ValidateLiveFrame(proc, proc.ModuleBase, offsets);
+            if (validation == LiveValidationResult.PlayerUnavailable)
+            {
+                _ticksSinceValidation = 0;
+                _relocationMonitor.RecordPlayerUnavailable();
+                lock (_sync) _chimeTracker.ObserveEntries(null, null);
+                EmitNonConnected(TrackerConnectionState.WaitingForWorld, clients, proc.Pid, proc.MainWindowHandle, offsets.Build.ShortBuildId);
+                return 500;
+            }
             if (validation != LiveValidationResult.Valid)
             {
                 _ticksSinceValidation = 0;
-                return HandleValidationFailure(validation, clients, proc, offsets);
+                return HandleCorruptionOrIncomplete(isCorrupt: true, clients, proc, offsets);
             }
             validatedThisTick = true;
         }
 
         var world = SnapshotReader.TryReadWorld(proc, proc.ModuleBase, offsets);
-        if (world is null || !world.IsReadable)
+        if (world is null)
         {
             _ticksSinceValidation = 0;
             var validation = RuntimeFallbackLocator.ValidateLiveFrame(proc, proc.ModuleBase, offsets);
-            if (validation != LiveValidationResult.Valid)
-                return HandleValidationFailure(validation, clients, proc, offsets);
+            if (validation == LiveValidationResult.PlayerUnavailable)
+            {
+                _relocationMonitor.RecordPlayerUnavailable();
+                lock (_sync) _chimeTracker.ObserveEntries(null, null);
+                EmitNonConnected(TrackerConnectionState.WaitingForWorld, clients, proc.Pid, proc.MainWindowHandle, offsets.Build.ShortBuildId);
+                return 500;
+            }
 
-            lock (_sync) _chimeTracker.ObserveEntries(null, null);
-            EmitNonConnected(TrackerConnectionState.WaitingForWorld, clients, proc.Pid, proc.MainWindowHandle, offsets.Build.ShortBuildId);
-            return 350;
+            return HandleCorruptionOrIncomplete(isCorrupt: true, clients, proc, offsets);
         }
 
-        _consecutiveInvalidFrames = 0;
+        var integrity = WorldFrameValidator.Evaluate(world, offsets);
+        if (integrity.Kind != FrameIntegrityKind.Valid)
+        {
+            _ticksSinceValidation = 0;
+            return HandleCorruptionOrIncomplete(integrity.Kind == FrameIntegrityKind.Corrupt, clients, proc, offsets);
+        }
+
+        _relocationMonitor.RecordValidFrame();
+        if (!_offsetsPersisted)
+        {
+            _offsetCache.Save(offsets);
+            _offsetsPersisted = true;
+        }
         _ticksSinceValidation = validatedThisTick ? 1 : _ticksSinceValidation + 1;
 
         UiPresenceState presence;
@@ -539,34 +570,35 @@ public sealed class TrackerEngine : IDisposable
         return RefreshScheduler.ComputeNext(presence, hasTracked, soundEnabled, isFg, activeChange, idleTicks, settings.AdaptiveRefresh).DelayMs;
     }
 
-    private int HandleValidationFailure(
-        LiveValidationResult validation,
+    private int HandleCorruptionOrIncomplete(
+        bool isCorrupt,
         IReadOnlyList<GameProcessInfo> clients,
         Win32ProcessMemory proc,
         MemoryOffsets offsets)
     {
-        if (validation == LiveValidationResult.PlayerUnavailable)
-        {
-            _consecutiveInvalidFrames = 0;
-            lock (_sync) _chimeTracker.ObserveEntries(null, null);
-            EmitNonConnected(TrackerConnectionState.WaitingForWorld, clients, proc.Pid, proc.MainWindowHandle, offsets.Build.ShortBuildId);
-            return 500;
-        }
+        long nowMs = Environment.TickCount64;
+        bool shouldRelocate = isCorrupt
+            ? _relocationMonitor.RecordCorruptFrame(nowMs, offsets.Source, out bool skipSignatureNext)
+            : _relocationMonitor.RecordIncompleteFrame(nowMs, offsets.Source, out skipSignatureNext);
 
-        _consecutiveInvalidFrames++;
-        if (_consecutiveInvalidFrames >= 3)
+        lock (_sync) _chimeTracker.ObserveEntries(null, null);
+
+        if (shouldRelocate)
         {
-            if (offsets.Source is "signature" or "cache")
+            if (skipSignatureNext)
             {
                 lock (_sync) _skipSignatureForBuildSha = offsets.Build.Sha256;
             }
             _offsetCache.Invalidate(offsets.Build.Sha256);
             _offsets = null;
-            _consecutiveInvalidFrames = 0;
+            _offsetsPersisted = false;
+            _ticksSinceValidation = 0;
+            EmitNonConnected(TrackerConnectionState.LocatingMemory, clients, proc.Pid, proc.MainWindowHandle, offsets.Build.ShortBuildId);
+            return 150;
         }
-        lock (_sync) _chimeTracker.ObserveEntries(null, null);
+
         EmitNonConnected(TrackerConnectionState.WaitingForWorld, clients, proc.Pid, proc.MainWindowHandle, offsets.Build.ShortBuildId);
-        return 400;
+        return 300;
     }
 
     private bool HasActiveWorldChange(WorldFrame? prev, WorldFrame curr, IReadOnlyList<TrackedHit> hits)
@@ -576,6 +608,7 @@ public sealed class TrackerEngine : IDisposable
             RefreshScheduler.HasSignificantMotion(prev.Self, curr.Self) ||
             prev.Actors.Count != curr.Actors.Count ||
             !string.Equals(prev.ZoneFile, curr.ZoneFile, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(prev.MapZoneFile, curr.MapZoneFile, StringComparison.OrdinalIgnoreCase) ||
             prev.InstanceId != curr.InstanceId)
         {
             changed = true;
@@ -718,7 +751,7 @@ public sealed class TrackerEngine : IDisposable
             _lastConnected = new ConnectedCache(world, offsets, clients, pid, hwnd, gameDir);
             _lastNonConnected = null;
 
-            string zoneKey = NormalizeZoneKey(world.ZoneFile, world.ZoneName);
+            string zoneKey = NormalizeZoneKey(world.ZoneFile, world.ZoneName, world.MapZoneFile);
             ApplyZoneTransitionLocked(zoneKey, out updatedPresets);
 
             hits = FilterSortEngine.CollectHits(world, _trackSet, out var matchedEntryKeys);
@@ -803,7 +836,8 @@ public sealed class TrackerEngine : IDisposable
             rows,
             totalLiving,
             trackedIds,
-            isPartial);
+            isPartial,
+            world.MapZoneFile);
     }
 
     private GameProcessInfo PickClient(IReadOnlyList<GameProcessInfo> clients)
@@ -824,7 +858,8 @@ public sealed class TrackerEngine : IDisposable
         _process?.Dispose();
         _process = null;
         _offsets = null;
-        _consecutiveInvalidFrames = 0;
+        _offsetsPersisted = false;
+        _relocationMonitor.Reset();
         _ticksSinceValidation = 0;
         _cachedClients = [];
         _lastClientEnumTickMs = 0;

@@ -39,6 +39,60 @@ public sealed class EqMapLoaderTests
         Assert.False(data.IsEmpty);
         Assert.True(data.Lines.Count > 100);
         Assert.True(data.Labels.Count > 10);
+
+        var raidData = loader.LoadZone(gameDir, "Default", "veeshan_eqlraidgroup");
+        Assert.False(raidData.IsEmpty);
+        Assert.Equal("veeshan", raidData.ZoneFile);
+        Assert.True(raidData.Lines.Count > 100);
+    }
+
+    [Fact]
+    public void BuildZoneCandidates_And_LoadZone_ResolveRaidAndFallbackMaps()
+    {
+        var cands = EqMapLoader.BuildZoneCandidates("veeshan_eqlraidgroup", "veeshan");
+        Assert.Equal(["veeshan_eqlraidgroup", "veeshan"], cands);
+
+        var eqlCands = EqMapLoader.BuildZoneCandidates("permafrosteql_eqlraidgroup", null);
+        Assert.Equal(["permafrosteql_eqlraidgroup", "permafrosteql", "permafrost"], eqlCands);
+
+        string tmp = Path.Combine(Path.GetTempPath(), $"eql_raidmap_test_{Guid.NewGuid():N}");
+        string maps = Path.Combine(tmp, "maps");
+        string brewall = Path.Combine(maps, "Brewall");
+        Directory.CreateDirectory(brewall);
+        try
+        {
+            File.WriteAllText(Path.Combine(maps, "veeshan.txt"), "L 0,0,0, 50,50,0, 0,0,0\n");
+            File.WriteAllText(Path.Combine(brewall, "veeshan.txt"), "L 0,0,0, 100,100,0, 0,0,0\n");
+            File.WriteAllText(Path.Combine(brewall, "sebilis.txt"), "L 0,0,0, 150,150,0, 0,0,0\n");
+            File.WriteAllText(Path.Combine(brewall, "sebilis_eqlraidgroup.txt"), "L 0,0,0, 200,200,0, 0,0,0\n");
+            File.WriteAllText(Path.Combine(maps, "permafrost.txt"), "L 0,0,0, 300,300,0, 0,0,0\n");
+
+            var loader = new EqMapLoader();
+
+            // Suffixed raid zone resolves in chosen pack (Brewall) before Default
+            var veeshanRaid = loader.LoadZone(tmp, "Brewall", "veeshan_eqlraidgroup");
+            Assert.Equal("veeshan", veeshanRaid.ZoneFile);
+            Assert.Equal(100f, veeshanRaid.MaxX);
+
+            // Exact raid-specific map file takes precedence over base map
+            var sebilisRaid = loader.LoadZone(tmp, "Brewall", "sebilis_eqlraidgroup");
+            Assert.Equal("sebilis_eqlraidgroup", sebilisRaid.ZoneFile);
+            Assert.Equal(200f, sebilisRaid.MaxX);
+
+            // WorldData fallbackZoneFile resolves even when primary zoneFile has unrelated name
+            var unrelated = loader.LoadZone(tmp, "Brewall", "customraid", "veeshan");
+            Assert.Equal("veeshan", unrelated.ZoneFile);
+            Assert.Equal(100f, unrelated.MaxX);
+
+            // permafrosteql falls back to permafrost in Default when not in Brewall
+            var perma = loader.LoadZone(tmp, "Brewall", "permafrosteql");
+            Assert.Equal("permafrost", perma.ZoneFile);
+            Assert.Equal(300f, perma.MaxX);
+        }
+        finally
+        {
+            Directory.Delete(tmp, recursive: true);
+        }
     }
 
     [Fact]

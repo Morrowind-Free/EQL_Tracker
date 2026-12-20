@@ -63,17 +63,20 @@ public sealed class EqMapLoader
         return packs;
     }
 
-    public EqMapData LoadZone(string? gameDir, string packName, string zoneFile)
+    public EqMapData LoadZone(string? gameDir, string packName, string zoneFile) =>
+        LoadZone(gameDir, packName, zoneFile, null);
+
+    public EqMapData LoadZone(string? gameDir, string packName, string zoneFile, string? fallbackZoneFile)
     {
-        if (string.IsNullOrWhiteSpace(gameDir) || string.IsNullOrWhiteSpace(zoneFile))
-            return new EqMapData(zoneFile ?? string.Empty, packName, [], [], -500, 500, -500, 500);
-
-        string cleanZone = zoneFile.Trim().ToLowerInvariant();
-        if (cleanZone.IndexOfAny(['\\', '/', ':']) >= 0 || cleanZone.Contains("..", StringComparison.Ordinal))
-            return new EqMapData(string.Empty, packName, [], [], -500, 500, -500, 500);
-
         string chosenPack = NormalizePackName(packName);
-        string cacheKey = $"{gameDir}|{chosenPack}|{cleanZone}";
+        string cleanPrimary = SanitizeZoneToken(zoneFile);
+        string cleanFallback = SanitizeZoneToken(fallbackZoneFile);
+        var candidates = BuildZoneCandidates(cleanPrimary, cleanFallback);
+
+        if (string.IsNullOrWhiteSpace(gameDir) || candidates.Count == 0)
+            return new EqMapData(cleanPrimary, chosenPack, [], [], -500, 500, -500, 500);
+
+        string cacheKey = $"{gameDir}|{chosenPack}|{cleanPrimary}|{cleanFallback}";
         if (_cache.TryGetValue(cacheKey, out var cached))
             return cached;
 
@@ -83,22 +86,29 @@ public sealed class EqMapLoader
             : Path.Combine(mapsRoot, chosenPack);
 
         string[] suffixes = ["", "_1", "_2", "_3"];
-        if (!HasAnyZoneFile(packDir, cleanZone, suffixes) &&
-            Directory.Exists(mapsRoot) &&
-            HasAnyZoneFile(mapsRoot, cleanZone, suffixes))
+        string? resolvedZone = FindFirstMatchingZone(packDir, candidates, suffixes);
+        string resolvedDir = packDir;
+
+        if (resolvedZone is null &&
+            !string.Equals(packDir, mapsRoot, StringComparison.OrdinalIgnoreCase) &&
+            Directory.Exists(mapsRoot))
         {
-            // Fall back to Default maps/ if chosen pack doesn't have this zone
-            packDir = mapsRoot;
+            resolvedZone = FindFirstMatchingZone(mapsRoot, candidates, suffixes);
+            if (resolvedZone is not null)
+                resolvedDir = mapsRoot;
         }
 
         var lines = new List<EqMapLine>();
         var labels = new List<EqMapLabel>();
 
-        foreach (string suffix in suffixes)
+        if (resolvedZone is not null)
         {
-            string file = Path.Combine(packDir, $"{cleanZone}{suffix}.txt");
-            if (!File.Exists(file)) continue;
-            ParseFileInto(file, lines, labels);
+            foreach (string suffix in suffixes)
+            {
+                string file = Path.Combine(resolvedDir, $"{resolvedZone}{suffix}.txt");
+                if (!File.Exists(file)) continue;
+                ParseFileInto(file, lines, labels);
+            }
         }
 
         float minX = float.MaxValue, maxX = float.MinValue;
@@ -129,9 +139,72 @@ public sealed class EqMapLoader
             minY = -500; maxY = 500;
         }
 
-        var result = new EqMapData(cleanZone, chosenPack, lines, labels, minX, maxX, minY, maxY);
+        string effectiveZone = resolvedZone ?? (cleanPrimary.Length > 0 ? cleanPrimary : cleanFallback);
+        var result = new EqMapData(effectiveZone, chosenPack, lines, labels, minX, maxX, minY, maxY);
         _cache[cacheKey] = result;
         return result;
+    }
+
+    public static IReadOnlyList<string> BuildZoneCandidates(string? zoneFile, string? fallbackZoneFile = null)
+    {
+        var list = new List<string>(6);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string cand)
+        {
+            if (cand.Length > 0 && seen.Add(cand))
+                list.Add(cand);
+        }
+
+        string primary = SanitizeZoneToken(zoneFile);
+        string fallback = SanitizeZoneToken(fallbackZoneFile);
+
+        Add(primary);
+        Add(fallback);
+
+        AddUnderscorePrefixes(primary, Add);
+        AddUnderscorePrefixes(fallback, Add);
+
+        int baseCount = list.Count;
+        for (int i = 0; i < baseCount; i++)
+        {
+            string cand = list[i];
+            if (cand.Length > 3 && cand.EndsWith("eql", StringComparison.Ordinal))
+                Add(cand[..^3]);
+        }
+
+        return list;
+    }
+
+    private static void AddUnderscorePrefixes(string token, Action<string> add)
+    {
+        if (token.Length == 0) return;
+        int idx = token.LastIndexOf('_');
+        while (idx > 0)
+        {
+            add(token[..idx]);
+            idx = token.LastIndexOf('_', idx - 1);
+        }
+    }
+
+    private static string SanitizeZoneToken(string? zoneFile)
+    {
+        if (string.IsNullOrWhiteSpace(zoneFile)) return string.Empty;
+        string clean = zoneFile.Trim().ToLowerInvariant();
+        if (clean.IndexOfAny(['\\', '/', ':']) >= 0 || clean.Contains("..", StringComparison.Ordinal))
+            return string.Empty;
+        return clean;
+    }
+
+    private static string? FindFirstMatchingZone(string dir, IReadOnlyList<string> candidates, string[] suffixes)
+    {
+        if (!Directory.Exists(dir)) return null;
+        foreach (string cand in candidates)
+        {
+            if (HasAnyZoneFile(dir, cand, suffixes))
+                return cand;
+        }
+        return null;
     }
 
     public static void ParseFileInto(string filePath, List<EqMapLine> lines, List<EqMapLabel> labels)

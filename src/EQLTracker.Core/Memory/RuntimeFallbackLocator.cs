@@ -179,6 +179,10 @@ public static class RuntimeFallbackLocator
         if (internalName.Length < 2 || !IsPrintableAscii(internalName))
             return false;
 
+        string displayName = ReadCString(buf.Slice(MemoryOffsets.SpawnDisplay, MemoryOffsets.DisplayNameLimit));
+        if (displayName.Length > 0 && !IsPrintableAscii(displayName))
+            return false;
+
         return true;
     }
 
@@ -197,7 +201,7 @@ public static class RuntimeFallbackLocator
     private static bool IsZeroPaddedZoneFile(ReadOnlySpan<byte> span)
     {
         int nul = span.IndexOf((byte)0);
-        if (nul < 3 || nul > 32) return false;
+        if (nul < 3 || nul > 64) return false;
         for (int i = 0; i < nul; i++)
         {
             char c = (char)span[i];
@@ -233,6 +237,8 @@ public static class RuntimeFallbackLocator
         if (zoneRva is null) list.Add(nameof(MemoryOffsets.OffZone));
         list.AddRange([
             nameof(MemoryOffsets.OffZoneFull),
+            nameof(MemoryOffsets.OffWorldData),
+            nameof(MemoryOffsets.OffZoneId),
             nameof(MemoryOffsets.SpawnLevel),
             nameof(MemoryOffsets.SpawnHp),
             nameof(MemoryOffsets.SpawnHpMax),

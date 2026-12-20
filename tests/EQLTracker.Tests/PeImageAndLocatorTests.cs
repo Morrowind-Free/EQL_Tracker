@@ -106,6 +106,9 @@ public sealed class PeImageAndLocatorTests
         Assert.True(saneOffsets.IsSane());
         Assert.False((saneOffsets with { OffPlayer = 0 }).IsSane());
         Assert.False((saneOffsets with { OffZone = -1 }).IsSane());
+        Assert.False((saneOffsets with { OffWorldData = 0 }).IsSane());
+        Assert.False((saneOffsets with { OffZoneId = -1 }).IsSane());
+        Assert.Equal(0x6C0, (saneOffsets with { SpawnInstance = 0x6C2 }).SpawnZoneId);
     }
 
     [Fact]
@@ -122,6 +125,7 @@ public sealed class PeImageAndLocatorTests
         // Strings in .rdata
         Encoding.ASCII.GetBytes("Current Instance: %s\0", rdata.AsSpan(0x20));
         Encoding.ASCII.GetBytes("PGW_ChooseBtn\0", rdata.AsSpan(0x60));
+        Encoding.ASCII.GetBytes("World initialized: %s\0", rdata.AsSpan(0x90));
 
         // 1. Primary vitals + OffPlayer at text[0x20..0x70]
         // call0 at 0x30 (needs call0 >= 13)
@@ -183,6 +187,20 @@ public sealed class PeImageAndLocatorTests
         int zoneRva = dataVa + 0x500;
         BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(zOff + 13, 4), zoneRva - (textVa + zOff + 17));
 
+        // 8. WorldData + ZoneId before lea "World initialized: %s" at 0x340
+        int zoneIdRva = dataVa + 0x600;
+        int worldDataRva = dataVa + 0x700;
+        // 8B 05 [OffZoneId] at 0x2F0
+        text[0x2F0] = 0x8B; text[0x2F1] = 0x05;
+        BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(0x2F2, 4), zoneIdRva - (textVa + 0x2F0 + 6));
+        // 48 8B 05 [OffWorldData] 4C 8B 44 C8 30 at 0x310
+        text[0x310] = 0x48; text[0x311] = 0x8B; text[0x312] = 0x05;
+        BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(0x313, 4), worldDataRva - (textVa + 0x310 + 7));
+        text[0x317] = 0x4C; text[0x318] = 0x8B; text[0x319] = 0x44; text[0x31A] = 0xC8; text[0x31B] = 0x30;
+        // 48 8D 0D [World initialized: %s] at 0x340
+        text[0x340] = 0x48; text[0x341] = 0x8D; text[0x342] = 0x0D;
+        BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(0x343, 4), (rdataVa + 0x90) - (textVa + 0x340 + 7));
+
         var pe = PeImage.Parse(BuildSyntheticPe(text, rdata, data));
         var build = new ClientBuildIdentity(1000, 0, "synth123456789");
         var offsets = PeSignatureLocator.TryLocate(pe, build);
@@ -192,6 +210,8 @@ public sealed class PeImageAndLocatorTests
         Assert.Equal(offPlayerRva, offsets.OffPlayer);
         Assert.Equal(zoneRva, offsets.OffZone);
         Assert.Equal(zoneFullRva, offsets.OffZoneFull);
+        Assert.Equal(worldDataRva, offsets.OffWorldData);
+        Assert.Equal(zoneIdRva, offsets.OffZoneId);
         Assert.Equal(0x5D4, offsets.SpawnLevel);
         Assert.Equal(0x6C8, offsets.SpawnHp);
         Assert.Equal(0x620, offsets.SpawnHpMax);

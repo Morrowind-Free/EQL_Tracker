@@ -27,7 +27,10 @@ public sealed record MemoryOffsets
     public const ulong UserPointerMax = 0x7FFFFFFFFFFF;
     public const int MaxSpawnWalk = 5000;
 
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
+    public const int WorldDataZoneArrayOffset = 0x30;
+    public const int ZoneInfoShortNameOffset = 0x10;
+    public const int MaxBaseZoneId = 1000;
     private const int MaxOptionalOffset = 0x4000;
 
     public int SchemaVersion { get; init; } = 0;
@@ -37,6 +40,8 @@ public sealed record MemoryOffsets
     public int? OffZone { get; init; }
     public int? OffZoneFull { get; init; }
     public int? OffZoneFile => OffZone is int z && z >= 0x80 ? z - 0x80 : null;
+    public int? OffWorldData { get; init; }
+    public int? OffZoneId { get; init; }
 
     public int? SpawnLevel { get; init; }
     public int? SpawnHp { get; init; }
@@ -46,6 +51,7 @@ public sealed record MemoryOffsets
     public int? SpawnOwner { get; init; }
     public int? SpawnPet { get; init; }
     public int? SpawnInstance { get; init; }
+    public int? SpawnZoneId => SpawnInstance is int inst && inst >= 2 ? inst - 2 : null;
 
     public string Source { get; init; } = "signature";
     public IReadOnlyList<string> MissingOptionalFields { get; init; } = [];
@@ -74,6 +80,8 @@ public sealed record MemoryOffsets
         OffPlayer > 0 &&
         (OffZone is null || OffZone > 0) &&
         (OffZoneFull is null || OffZoneFull > 0) &&
+        (OffWorldData is null || OffWorldData > 0) &&
+        (OffZoneId is null || OffZoneId > 0) &&
         IsValidOptionalOffset(SpawnLevel) &&
         IsValidOptionalOffset(SpawnHp) &&
         IsValidOptionalOffset(SpawnHpMax) &&

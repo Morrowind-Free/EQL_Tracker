@@ -25,10 +25,13 @@ public static class PeSignatureLocator
         int? pet = LocateSpawnPet(text, textVa, offPlayer);
         int? zoneFull = LocateZoneFull(pe, text, textVa);
         int? zone = LocateZoneShort(pe, text, textVa);
+        LocateWorldDataAndZoneId(pe, text, textVa, out int? worldData, out int? zoneId);
 
         var missing = new List<string>();
         if (zone is null) missing.Add(nameof(MemoryOffsets.OffZone));
         if (zoneFull is null) missing.Add(nameof(MemoryOffsets.OffZoneFull));
+        if (worldData is null) missing.Add(nameof(MemoryOffsets.OffWorldData));
+        if (zoneId is null) missing.Add(nameof(MemoryOffsets.OffZoneId));
         if (level is null) missing.Add(nameof(MemoryOffsets.SpawnLevel));
         if (hp is null) missing.Add(nameof(MemoryOffsets.SpawnHp));
         if (hpMax is null) missing.Add(nameof(MemoryOffsets.SpawnHpMax));
@@ -45,6 +48,8 @@ public static class PeSignatureLocator
             OffPlayer = offPlayer,
             OffZone = zone,
             OffZoneFull = zoneFull,
+            OffWorldData = worldData,
+            OffZoneId = zoneId,
             SpawnLevel = level,
             SpawnHp = hp,
             SpawnHpMax = hpMax,
@@ -277,6 +282,50 @@ public static class PeSignatureLocator
         }
 
         return null;
+    }
+
+    private static void LocateWorldDataAndZoneId(
+        PeImage pe, byte[] text, int textVa,
+        out int? offWorldData, out int? offZoneId)
+    {
+        offWorldData = null;
+        offZoneId = null;
+
+        int? strRva = pe.FindAsciiStringRva("World initialized: %s");
+        if (strRva is null) return;
+
+        foreach (int xref in pe.FindRipLeaXrefs(strRva.Value))
+        {
+            int lo = Math.Max(0, xref - 0xB0);
+            for (int j = xref - 12; j >= lo; j--)
+            {
+                if ((text[j] == 0x48 || text[j] == 0x4C) && text[j + 1] == 0x8B && (text[j + 2] & 0xC7) == 0x05 &&
+                    (text[j + 7] == 0x48 || text[j + 7] == 0x4C) && text[j + 8] == 0x8B && text[j + 11] == 0x30)
+                {
+                    int disp = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(j + 3, 4));
+                    int rva = textVa + j + 7 + disp;
+                    if (!pe.IsInDataSection(rva))
+                        continue;
+
+                    offWorldData = rva;
+                    int zLo = Math.Max(0, j - 0x38);
+                    for (int k = j - 6; k >= zLo; k--)
+                    {
+                        if (text[k] == 0x8B && (text[k + 1] & 0xC7) == 0x05)
+                        {
+                            int zDisp = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(k + 2, 4));
+                            int zRva = textVa + k + 6 + zDisp;
+                            if (pe.IsInDataSection(zRva))
+                            {
+                                offZoneId = zRva;
+                                break;
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+        }
     }
 
     private static int? ValidOffset(int value) =>

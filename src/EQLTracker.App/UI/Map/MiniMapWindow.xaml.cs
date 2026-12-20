@@ -25,6 +25,7 @@ public partial class MiniMapWindow : Window
     private string _loadedGameDir = string.Empty;
     private string _loadedMapGameDir = string.Empty;
     private string _loadedZoneFile = string.Empty;
+    private string _loadedMapZoneFile = string.Empty;
     private string _loadedPack = string.Empty;
     private EqMapData? _currentMap;
 
@@ -114,12 +115,14 @@ public partial class MiniMapWindow : Window
         string effectivePack = PackCombo.SelectedItem as string ?? _settings.MiniMapPack;
         if (!string.Equals(_loadedMapGameDir, snap.GameDir, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(_loadedZoneFile, snap.ZoneFile, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(_loadedMapZoneFile, snap.MapZoneFile, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(_loadedPack, effectivePack, StringComparison.OrdinalIgnoreCase))
         {
             _loadedMapGameDir = snap.GameDir;
             _loadedZoneFile = snap.ZoneFile;
+            _loadedMapZoneFile = snap.MapZoneFile;
             _loadedPack = effectivePack;
-            _currentMap = _mapLoader.LoadZone(snap.GameDir, _loadedPack, _loadedZoneFile);
+            _currentMap = _mapLoader.LoadZone(snap.GameDir, _loadedPack, _loadedZoneFile, _loadedMapZoneFile);
         }
 
         bool hasMap = _currentMap is not null && !_currentMap.IsEmpty;

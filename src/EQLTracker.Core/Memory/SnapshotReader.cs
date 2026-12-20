@@ -44,6 +44,13 @@ public sealed record RawActor(
     uint OwnerId,
     byte Marker);
 
+public readonly record struct SpawnWalkStats(
+    int TotalVisited,
+    int UnreadableNodes,
+    int InvalidPointerLinks,
+    int CorruptActorNodes,
+    bool HasValidPlayerLink);
+
 public sealed record WorldFrame(
     PlayerInfo Self,
     IReadOnlyList<RawActor> Actors,
@@ -52,7 +59,9 @@ public sealed record WorldFrame(
     string HeldName,
     int InstanceId,
     bool HasZoneOffset,
-    bool HasHpMaxOffset)
+    bool HasHpMaxOffset,
+    string MapZoneFile = "",
+    SpawnWalkStats WalkStats = default)
 {
     public bool IsReadable
     {
@@ -97,6 +106,14 @@ public static class SnapshotReader
 
         PlayerInfo? self = null;
         int playerInstance = 0;
+        int playerZoneId = 0;
+        ulong playerPrev = 0;
+        ulong playerNext = 0;
+        bool hasValidPlayerLink = false;
+        int totalVisited = 0;
+        int unreadableNodes = 0;
+        int invalidPointerLinks = 0;
+        int corruptActorNodes = 0;
         bool hasHpOffset = InBounds(offsets.SpawnHp, 4, readSize);
         var actors = new List<RawActor>(128);
 
@@ -112,14 +129,20 @@ public static class SnapshotReader
                     break;
                 if (!MemoryOffsets.IsValidUserPointer(addr))
                     continue;
+
+                totalVisited++;
                 if (!mem.TryRead(addr, spawnSpan))
                 {
                     if (addr == playerAddr) return null;
+                    unreadableNodes++;
                     continue;
                 }
 
                 ulong prev = BinaryPrimitives.ReadUInt64LittleEndian(spawnSpan.Slice(MemoryOffsets.SpawnPrev, 8));
                 ulong next = BinaryPrimitives.ReadUInt64LittleEndian(spawnSpan.Slice(MemoryOffsets.SpawnNext, 8));
+                if (prev != 0 && !MemoryOffsets.IsValidUserPointer(prev)) invalidPointerLinks++;
+                if (next != 0 && !MemoryOffsets.IsValidUserPointer(next)) invalidPointerLinks++;
+
                 float y = BinaryPrimitives.ReadSingleLittleEndian(spawnSpan.Slice(MemoryOffsets.SpawnY, 4));
                 float x = BinaryPrimitives.ReadSingleLittleEndian(spawnSpan.Slice(MemoryOffsets.SpawnX, 4));
                 float z = BinaryPrimitives.ReadSingleLittleEndian(spawnSpan.Slice(MemoryOffsets.SpawnZ, 4));
@@ -128,8 +151,13 @@ public static class SnapshotReader
 
                 if (addr == playerAddr)
                 {
-                    if (!float.IsFinite(y) || !float.IsFinite(x) || !float.IsFinite(z) || !float.IsFinite(heading))
+                    if (marker != 0 || !float.IsFinite(y) || !float.IsFinite(x) || !float.IsFinite(z) || !float.IsFinite(heading))
                         return null;
+
+                    playerPrev = prev;
+                    playerNext = next;
+                    if (prev == 0 && next == 0)
+                        hasValidPlayerLink = true;
 
                     string internalName = ReadCString(spawnSpan.Slice(MemoryOffsets.SpawnInternal, MemoryOffsets.InternalNameLimit));
                     string displayName = ReadCString(spawnSpan.Slice(MemoryOffsets.SpawnDisplay, MemoryOffsets.DisplayNameLimit));
@@ -139,6 +167,7 @@ public static class SnapshotReader
                     uint rawPet = InBounds(offsets.SpawnPet, 4, readSize) ? BinaryPrimitives.ReadUInt32LittleEndian(spawnSpan.Slice(offsets.SpawnPet!.Value, 4)) : 0;
                     uint petId = rawPet == PetNone ? 0 : rawPet;
                     playerInstance = InBounds(offsets.SpawnInstance, 2, readSize) ? BinaryPrimitives.ReadUInt16LittleEndian(spawnSpan.Slice(offsets.SpawnInstance!.Value, 2)) : 0;
+                    playerZoneId = InBounds(offsets.SpawnZoneId, 2, readSize) ? BinaryPrimitives.ReadUInt16LittleEndian(spawnSpan.Slice(offsets.SpawnZoneId!.Value, 2)) : 0;
 
                     int hpMax = InBounds(offsets.SpawnHpMax, 4, readSize) ? BinaryPrimitives.ReadInt32LittleEndian(spawnSpan.Slice(offsets.SpawnHpMax!.Value, 4)) : 0;
                     int mana = InBounds(offsets.SpawnMana, 4, readSize) ? BinaryPrimitives.ReadInt32LittleEndian(spawnSpan.Slice(offsets.SpawnMana!.Value, 4)) : 0;
@@ -161,34 +190,54 @@ public static class SnapshotReader
                         manaMax > 0 ? (double)mana / manaMax : null,
                         petId);
                 }
-                else if (marker != 2 && float.IsFinite(y) && float.IsFinite(x) && float.IsFinite(z))
+                else
                 {
-                    string internalName = ReadCString(spawnSpan.Slice(MemoryOffsets.SpawnInternal, MemoryOffsets.InternalNameLimit));
-                    if (!IsCorpse(marker, internalName))
+                    if ((addr == playerPrev && next == playerAddr) ||
+                        (addr == playerNext && prev == playerAddr))
                     {
-                        string displayName = ReadCString(spawnSpan.Slice(MemoryOffsets.SpawnDisplay, MemoryOffsets.DisplayNameLimit));
-                        uint spawnId = BinaryPrimitives.ReadUInt32LittleEndian(spawnSpan.Slice(MemoryOffsets.SpawnId, 4));
-                        int hp = hasHpOffset ? BinaryPrimitives.ReadInt32LittleEndian(spawnSpan.Slice(offsets.SpawnHp!.Value, 4)) : 100;
-                        uint ownerId = InBounds(offsets.SpawnOwner, 4, readSize) ? BinaryPrimitives.ReadUInt32LittleEndian(spawnSpan.Slice(offsets.SpawnOwner!.Value, 4)) : 0;
+                        hasValidPlayerLink = true;
+                    }
 
-                        if (ClassifySpawn(self!.PetId, spawnId, marker, ownerId, hp, hasHpOffset, internalName, displayName) is { } kind)
+                    if (marker > 2 ||
+                        !float.IsFinite(y) || !float.IsFinite(x) || !float.IsFinite(z) ||
+                        MathF.Abs(y) > 100_000f || MathF.Abs(x) > 100_000f || MathF.Abs(z) > 100_000f)
+                    {
+                        corruptActorNodes++;
+                    }
+                    else if (marker != 2)
+                    {
+                        string internalName = ReadCString(spawnSpan.Slice(MemoryOffsets.SpawnInternal, MemoryOffsets.InternalNameLimit));
+                        string displayName = ReadCString(spawnSpan.Slice(MemoryOffsets.SpawnDisplay, MemoryOffsets.DisplayNameLimit));
+                        if ((!string.IsNullOrEmpty(internalName) && !IsPrintableAscii(internalName)) ||
+                            (!string.IsNullOrEmpty(displayName) && !IsPrintableAscii(displayName)))
                         {
-                            int level = InBounds(offsets.SpawnLevel, 1, readSize) ? spawnSpan[offsets.SpawnLevel!.Value] : 0;
-                            float safeHeading = float.IsFinite(heading) ? heading : 0f;
-                            actors.Add(new RawActor(
-                                addr,
-                                spawnId,
-                                kind,
-                                level,
-                                displayName,
-                                internalName,
-                                y,
-                                x,
-                                z,
-                                safeHeading,
-                                hp,
-                                ownerId,
-                                marker));
+                            corruptActorNodes++;
+                        }
+                        else if (!IsCorpse(marker, internalName))
+                        {
+                            uint spawnId = BinaryPrimitives.ReadUInt32LittleEndian(spawnSpan.Slice(MemoryOffsets.SpawnId, 4));
+                            int hp = hasHpOffset ? BinaryPrimitives.ReadInt32LittleEndian(spawnSpan.Slice(offsets.SpawnHp!.Value, 4)) : 100;
+                            uint ownerId = InBounds(offsets.SpawnOwner, 4, readSize) ? BinaryPrimitives.ReadUInt32LittleEndian(spawnSpan.Slice(offsets.SpawnOwner!.Value, 4)) : 0;
+
+                            if (ClassifySpawn(self!.PetId, spawnId, marker, ownerId, hp, hasHpOffset, internalName, displayName) is { } kind)
+                            {
+                                int level = InBounds(offsets.SpawnLevel, 1, readSize) ? spawnSpan[offsets.SpawnLevel!.Value] : 0;
+                                float safeHeading = float.IsFinite(heading) ? heading : 0f;
+                                actors.Add(new RawActor(
+                                    addr,
+                                    spawnId,
+                                    kind,
+                                    level,
+                                    displayName,
+                                    internalName,
+                                    y,
+                                    x,
+                                    z,
+                                    safeHeading,
+                                    hp,
+                                    ownerId,
+                                    marker));
+                            }
                         }
                     }
                 }
@@ -216,6 +265,8 @@ public static class SnapshotReader
             ? ReadCStringFromMemory(mem, moduleBase + (ulong)zfOff, MemoryOffsets.ZoneNameLimit)
             : string.Empty;
 
+        string mapZoneFile = TryReadWorldDataZoneShortName(mem, moduleBase, offsets, playerZoneId);
+
         return new WorldFrame(
             self,
             actors,
@@ -224,7 +275,9 @@ public static class SnapshotReader
             heldName,
             playerInstance,
             offsets.OffZone is > 0,
-            InBounds(offsets.SpawnHpMax, 4, readSize));
+            InBounds(offsets.SpawnHpMax, 4, readSize),
+            mapZoneFile,
+            new SpawnWalkStats(totalVisited, unreadableNodes, invalidPointerLinks, corruptActorNodes, hasValidPlayerLink));
     }
 
     private static bool InBounds(int? offset, int width, int bufferLen) =>
@@ -250,6 +303,72 @@ public static class SnapshotReader
             return ownerId == 0 ? SpawnKind.Mob : SpawnKind.Pet;
 
         return SpawnKind.Mob;
+    }
+
+    private static string TryReadWorldDataZoneShortName(
+        IMemorySource mem, ulong moduleBase, MemoryOffsets offsets, int playerZoneId)
+    {
+        if (offsets.OffWorldData is not int wdOff || wdOff <= 0)
+            return string.Empty;
+
+        int zoneId = 0;
+        Span<byte> buf = stackalloc byte[8];
+        if (offsets.OffZoneId is int zIdOff && zIdOff > 0 &&
+            mem.TryRead(moduleBase + (ulong)zIdOff, buf[..4]))
+        {
+            zoneId = BinaryPrimitives.ReadInt32LittleEndian(buf[..4]);
+        }
+
+        if (zoneId <= 0)
+            zoneId = playerZoneId;
+
+        if (zoneId <= 0)
+            return string.Empty;
+
+        int baseId = zoneId <= MemoryOffsets.MaxBaseZoneId ? zoneId : (zoneId & 0x7FFF);
+        if (baseId < 1 || baseId > MemoryOffsets.MaxBaseZoneId)
+            return string.Empty;
+
+        if (!mem.TryRead(moduleBase + (ulong)wdOff, buf))
+            return string.Empty;
+
+        ulong worldDataPtr = BinaryPrimitives.ReadUInt64LittleEndian(buf);
+        if (!MemoryOffsets.IsValidUserPointer(worldDataPtr))
+            return string.Empty;
+
+        ulong zoneSlotAddr = worldDataPtr + MemoryOffsets.WorldDataZoneArrayOffset + (ulong)baseId * 8;
+        if (!mem.TryRead(zoneSlotAddr, buf))
+            return string.Empty;
+
+        ulong zoneInfoPtr = BinaryPrimitives.ReadUInt64LittleEndian(buf);
+        if (!MemoryOffsets.IsValidUserPointer(zoneInfoPtr))
+            return string.Empty;
+
+        string shortName = ReadCStringFromMemory(mem, zoneInfoPtr + MemoryOffsets.ZoneInfoShortNameOffset, 64);
+        return IsValidZoneShortName(shortName) ? shortName : string.Empty;
+    }
+
+    private static bool IsValidZoneShortName(string text)
+    {
+        if (text.Length < 2)
+            return false;
+
+        foreach (char c in text)
+        {
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool IsPrintableAscii(string text)
+    {
+        foreach (char c in text)
+        {
+            if (c < 0x20 || c > 0x7E)
+                return false;
+        }
+        return true;
     }
 
     private static string ReadCStringFromMemory(IMemorySource mem, ulong address, int maxLen)

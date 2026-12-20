@@ -91,12 +91,88 @@ public sealed class SnapshotReaderTests
         Assert.Equal(7, world.InstanceId);
         Assert.Equal(0.8, world.Self.HpRatio);
         Assert.Equal(0.5, world.Self.ManaRatio);
+        Assert.True(world.WalkStats.HasValidPlayerLink);
+        Assert.Equal(1, world.WalkStats.CorruptActorNodes);
 
         // Expect: skeleton (Mob), Xanab (Pet), Ally (Player). Corpse and NaN actor skipped.
         Assert.Equal(3, world.Actors.Count);
         Assert.Contains(world.Actors, a => a.SpawnId == 10 && a.Kind == SpawnKind.Mob);
         Assert.Contains(world.Actors, a => a.SpawnId == 20 && a.Kind == SpawnKind.Pet);
         Assert.Contains(world.Actors, a => a.SpawnId == 50 && a.Kind == SpawnKind.Player);
+    }
+
+    [Fact]
+    public void TryReadWorld_ReadsMapZoneFileFromWorldData_ForPublicAndInstancedZones()
+    {
+        const ulong modBase = 0x140000000;
+        const ulong playerAddr = 0x20000000;
+        const ulong worldDataAddr = 0x30000000;
+        const ulong zoneInfoAddr = 0x30010000;
+
+        byte[] data = new byte[0x500];
+        BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(0x100, 8), playerAddr);
+        Encoding.ASCII.GetBytes("veeshan_eqlraidgroup\0", data.AsSpan(0x200));
+        Encoding.ASCII.GetBytes("Veeshan's Peak\0", data.AsSpan(0x280));
+        Encoding.ASCII.GetBytes("Veeshan's Peak - Group\0", data.AsSpan(0x300));
+        BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(0x400, 8), worldDataAddr);
+        // Instanced zoneId = (12 << 16) | 108 -> baseId = 108
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0x410, 4), (12 << 16) | 108);
+
+        byte[] worldData = new byte[MemoryOffsets.WorldDataZoneArrayOffset + 110 * 8];
+        BinaryPrimitives.WriteUInt64LittleEndian(
+            worldData.AsSpan(MemoryOffsets.WorldDataZoneArrayOffset + 108 * 8, 8),
+            zoneInfoAddr);
+
+        byte[] zoneInfo = new byte[0x100];
+        Encoding.ASCII.GetBytes("veeshan\0", zoneInfo.AsSpan(MemoryOffsets.ZoneInfoShortNameOffset));
+
+        var playerSpawn = MakeSpawn(0, 0, 10, 20, 0, 0, "Moriu", "Moriu", 0, 1, level: 50, instanceId: 12);
+        BinaryPrimitives.WriteUInt16LittleEndian(playerSpawn.AsSpan(0x6C0, 2), 108);
+
+        var mem = new FakeMemorySource();
+        mem.Map(modBase, data);
+        mem.Map(playerAddr, playerSpawn);
+        mem.Map(worldDataAddr, worldData);
+        mem.Map(zoneInfoAddr, zoneInfo);
+
+        var offsets = DefaultOffsets() with { OffWorldData = 0x400, OffZoneId = 0x410 };
+        var world = SnapshotReader.TryReadWorld(mem, modBase, offsets);
+        Assert.NotNull(world);
+        Assert.Equal("veeshan_eqlraidgroup", world.ZoneFile);
+        Assert.Equal("veeshan", world.MapZoneFile);
+
+        // Normal zoneId <= 1000
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0x410, 4), 108);
+        var worldPublic = SnapshotReader.TryReadWorld(mem, modBase, offsets);
+        Assert.NotNull(worldPublic);
+        Assert.Equal("veeshan", worldPublic.MapZoneFile);
+
+        // Fallback to player SpawnZoneId when OffZoneId is missing
+        var worldFallback = SnapshotReader.TryReadWorld(mem, modBase, offsets with { OffZoneId = null });
+        Assert.NotNull(worldFallback);
+        Assert.Equal("veeshan", worldFallback.MapZoneFile);
+    }
+
+    [Fact]
+    public void TryReadWorld_TracksWalkStatsForBrokenLinksAndUnreadableNodes()
+    {
+        const ulong modBase = 0x140000000;
+        const ulong playerAddr = 0x20000000;
+        const ulong unmappedMobAddr = 0x20009000;
+
+        byte[] data = new byte[0x400];
+        BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(0x100, 8), playerAddr);
+
+        var mem = new FakeMemorySource();
+        mem.Map(modBase, data);
+        // Next points to unmapped memory, Prev is an invalid low pointer
+        mem.Map(playerAddr, MakeSpawn(0x123, unmappedMobAddr, 0, 0, 0, 0, "Moriu", "Moriu", 0, 1));
+
+        var world = SnapshotReader.TryReadWorld(mem, modBase, DefaultOffsets());
+        Assert.NotNull(world);
+        Assert.False(world.WalkStats.HasValidPlayerLink);
+        Assert.Equal(1, world.WalkStats.UnreadableNodes);
+        Assert.Equal(1, world.WalkStats.InvalidPointerLinks);
     }
 
     [Fact]

@@ -26,6 +26,8 @@ public sealed class PeSignatureLocatorTests
         Assert.True(offsets.OffZone is int z && pe.IsInDataSection(z));
         Assert.True(offsets.OffZoneFull is int zf && pe.IsInDataSection(zf));
         Assert.True(offsets.OffZoneFile is > 0);
+        Assert.True(offsets.OffWorldData is int wd && pe.IsInDataSection(wd));
+        Assert.True(offsets.OffZoneId is int zi && pe.IsInDataSection(zi));
         Assert.InRange(offsets.SpawnLevel ?? -1, 1, offsets.SpawnReadSize - 1);
         Assert.InRange(offsets.SpawnHp ?? -1, 1, offsets.SpawnReadSize - 1);
         Assert.InRange(offsets.SpawnHpMax ?? -1, 1, offsets.SpawnReadSize - 1);
