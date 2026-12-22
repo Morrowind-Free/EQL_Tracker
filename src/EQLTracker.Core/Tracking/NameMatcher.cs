@@ -11,7 +11,7 @@ public static partial class NameMatcher
     private static partial Regex TargetSeparatorsRegex();
 
     /// <summary>
-    /// Lowercase, underscores as spaces, collapsed whitespace. Trailing digits are kept.
+    /// Lowercase, underscores as spaces, backticks/curly apostrophes normalized to ASCII ', collapsed whitespace. Trailing digits are kept.
     /// </summary>
     public static string FoldName(string? name)
     {
@@ -35,7 +35,8 @@ public static partial class NameMatcher
                 buf[len++] = ' ';
                 pendingSpace = false;
             }
-            buf[len++] = char.ToLowerInvariant(ch);
+            char normalized = ch is '`' or '\u2019' or '\u2018' ? '\'' : char.ToLowerInvariant(ch);
+            buf[len++] = normalized;
         }
 
         return len == 0 ? string.Empty : new string(buf[..len]);

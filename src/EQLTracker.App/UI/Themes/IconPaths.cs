@@ -28,6 +28,13 @@ public static class IconPaths
     public static readonly Geometry ArrowDown = Parse("M12,5 L12,19 M19,12 L12,19 L5,12");
     public static readonly Geometry MapFold = Parse("M1,6 L1,22 L8,18 L16,22 L23,18 L23,2 L16,6 L8,2 Z M8,2 L8,18 M16,6 L16,22");
     public static readonly Geometry Plus = Parse("M12,5 L12,19 M5,12 L19,12");
+    public static readonly Geometry Settings = Parse("M12,15 A3,3 0 1,0 12,9 A3,3 0 1,0 12,15 Z M19.4,15 A1.65,1.65 0 0,0 19.73,16.82 L19.79,16.88 A2,2 0 0,1 16.96,19.71 L16.9,19.65 A1.65,1.65 0 0,0 15.08,19.32 A1.65,1.65 0 0,0 14,20.85 V21 A2,2 0 0,1 10,21 V20.91 A1.65,1.65 0 0,0 8.92,19.4 A1.65,1.65 0 0,0 7.1,19.73 L7.04,19.79 A2,2 0 0,1 4.21,16.96 L4.27,16.9 A1.65,1.65 0 0,0 4.6,15.08 A1.65,1.65 0 0,0 3.07,14 H3 A2,2 0 0,1 3,10 H3.09 A1.65,1.65 0 0,0 4.6,8.92 A1.65,1.65 0 0,0 4.27,7.1 L4.21,7.04 A2,2 0 0,1 7.04,4.21 L7.1,4.27 A1.65,1.65 0 0,0 8.92,4.6 H9 A1.65,1.65 0 0,0 10,3.09 V3 A2,2 0 0,1 14,3 V3.09 A1.65,1.65 0 0,0 15.08,4.6 A1.65,1.65 0 0,0 16.9,4.27 L16.96,4.21 A2,2 0 0,1 19.79,7.04 L19.73,7.1 A1.65,1.65 0 0,0 19.4,8.92 V9 A1.65,1.65 0 0,0 20.91,10 H21 A2,2 0 0,1 21,14 H20.91 A1.65,1.65 0 0,0 19.4,15 Z");
+    public static readonly Geometry Heart = Parse("M20.84,4.61 A5.5,5.5 0 0,0 12,5.67 A5.5,5.5 0 0,0 3.16,12.39 L12,21.23 L20.84,12.39 A5.5,5.5 0 0,0 20.84,4.61 Z");
+    public static readonly Geometry ExternalLink = Parse("M18,13 V19 A2,2 0 0,1 16,21 H5 A2,2 0 0,1 3,19 V8 A2,2 0 0,1 5,6 H11 M15,3 H21 V9 M10,14 L21,3");
+    public static readonly Geometry Sword = Parse("M14.5,17.5 L3,6 V3 H6 L17.5,14.5 M13,19 L19,13 M16,16 L20,20 M19,21 L21,19");
+    public static readonly Geometry Flag = Parse("M4,15 C4,15 5,14 8,14 C11,14 13,16 16,16 C19,16 20,15 20,15 V3 C20,3 19,4 16,4 C13,4 11,2 8,2 C5,2 4,3 4,3 Z M4,22 V15");
+    public static readonly Geometry Crown = Parse("M2,19 H22 M3,16 L5,6 L9.5,11 L12,4 L14.5,11 L19,6 L21,16 Z");
+    public static readonly Geometry Database = Parse("M12,3 C7.03,3 3,4.79 3,7 V17 C3,19.21 7.03,21 12,21 C16.97,21 21,19.21 21,17 V7 C21,4.79 16.97,3 12,3 Z M3,12 C3,14.21 7.03,16 12,16 C16.97,16 21,14.21 21,12 M3,7 C3,9.21 7.03,11 12,11 C16.97,11 21,9.21 21,7");
 
     private static Geometry Parse(string pathData)
     {

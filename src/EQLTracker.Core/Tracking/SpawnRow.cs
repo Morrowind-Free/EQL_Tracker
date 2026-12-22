@@ -34,7 +34,8 @@ public sealed record TrackedHit(
     RelativeDirection Direction,
     string MatchedLabel,
     string MatchedEntryKey = "",
-    TrackMatchMode MatchedMode = TrackMatchMode.Exact)
+    TrackMatchMode MatchedMode = TrackMatchMode.Exact,
+    IReadOnlyList<TrackAnnotation>? Annotations = null)
 {
     public string Label(string nameMode) =>
         NameMatcher.SelectLabel(DisplayName, InternalName, nameMode);

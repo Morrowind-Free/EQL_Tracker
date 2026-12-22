@@ -24,6 +24,8 @@ public sealed class NameMatcherTests
         Assert.False(NameMatcher.NameMeets("a lion", "a_lion02", "a lion01"));
         Assert.False(NameMatcher.NameMeets("a lioness", "a_lioness01", "a lion"));
         Assert.True(NameMatcher.NameMeets("Lord Nagafen", "Lord_Nagafen", "lord nagafen"));
+        Assert.True(NameMatcher.NameMeets("Queen Velazul Di'zok", "Queen_Velazul_Di'zok00", "Queen Velazul Di`zok"));
+        Assert.True(NameMatcher.NameMeets("Faelin's Ring", "Faelin's_Ring", "Faelin’s Ring"));
     }
 
     [Fact]

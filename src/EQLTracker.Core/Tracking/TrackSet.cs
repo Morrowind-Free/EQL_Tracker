@@ -6,10 +6,78 @@ public enum TrackMatchMode
     Contains = 1,
 }
 
-public sealed record TrackEntry(string Label, TrackMatchMode MatchMode = TrackMatchMode.Exact)
+public enum TrackAnnotationKind
+{
+    Manual = 0,
+    Epic = 1,
+    Race = 2,
+    BiS = 3,
+}
+
+public sealed record TrackAnnotation(
+    string SourceId,
+    TrackAnnotationKind Kind,
+    string Tag,
+    string Summary,
+    string? WikiTitle = null,
+    IReadOnlyList<string>? ItemWikiTitles = null);
+
+public sealed record TrackEntry(
+    string Label,
+    TrackMatchMode MatchMode = TrackMatchMode.Exact,
+    IReadOnlyList<TrackAnnotation>? Annotations = null)
 {
     public string NormalizedKey => MakeKey(Label, MatchMode);
     public string DisplayTag => MatchMode == TrackMatchMode.Contains ? $"~{Label}" : Label;
+    public bool HasAnnotations => Annotations is { Count: > 0 };
+
+    public TrackAnnotationKind PrimaryKind =>
+        Annotations is { Count: > 0 } ? Annotations[0].Kind : TrackAnnotationKind.Manual;
+
+    public string FormatNoteSummary(int maxItems = 2)
+    {
+        if (Annotations is not { Count: > 0 })
+            return string.Empty;
+
+        var parts = new List<string>(Math.Min(maxItems, Annotations.Count));
+        int shown = 0;
+        foreach (var ann in Annotations)
+        {
+            if (ann.Kind == TrackAnnotationKind.Manual)
+                continue;
+            if (shown < maxItems)
+            {
+                string piece = string.IsNullOrWhiteSpace(ann.Tag)
+                    ? ann.Summary
+                    : (string.IsNullOrWhiteSpace(ann.Summary) ? $"[{ann.Tag}]" : $"[{ann.Tag}] {ann.Summary}");
+                if (!string.IsNullOrWhiteSpace(piece))
+                    parts.Add(piece);
+                shown++;
+            }
+            else
+            {
+                int remaining = Annotations.Count(a => a.Kind != TrackAnnotationKind.Manual) - shown;
+                if (remaining > 0)
+                    parts.Add($"+{remaining}");
+                break;
+            }
+        }
+        return string.Join(" · ", parts);
+    }
+
+    public string? PrimaryWikiTitle
+    {
+        get
+        {
+            if (Annotations is not { Count: > 0 }) return null;
+            foreach (var ann in Annotations)
+            {
+                if (!string.IsNullOrWhiteSpace(ann.WikiTitle))
+                    return ann.WikiTitle;
+            }
+            return null;
+        }
+    }
 
     public static string MakeKey(string label, TrackMatchMode mode)
     {
@@ -61,11 +129,146 @@ public sealed class TrackSet
         if (labelFolded.Length == 0) return false;
 
         string entryKey = TrackEntry.MakeKey(cleanLabel, matchMode);
-        if (_entryKeys.Contains(entryKey)) return false;
+        int existingIdx = FindEntryIndex(entryKey);
+        if (existingIdx >= 0)
+        {
+            var existing = _entries[existingIdx];
+            if (existing.PublicEntry.Annotations is { Count: > 0 } existingAnns &&
+                !existingAnns.Any(a => a.Kind == TrackAnnotationKind.Manual))
+            {
+                var merged = new List<TrackAnnotation>(existingAnns.Count + 1)
+                {
+                    new("manual", TrackAnnotationKind.Manual, string.Empty, string.Empty)
+                };
+                merged.AddRange(existingAnns);
+                _entries[existingIdx] = CreateInternalEntry(entryKey, existing.PublicEntry.Label, labelFolded, matchMode, merged);
+                RebuildCaches();
+                return true;
+            }
+            return false;
+        }
 
-        _entries.Add(CreateInternalEntry(entryKey, cleanLabel, labelFolded, matchMode));
+        _entries.Add(CreateInternalEntry(entryKey, cleanLabel, labelFolded, matchMode, null));
         RebuildCaches();
         return true;
+    }
+
+    public bool AddOrMergeAnnotation(string label, TrackMatchMode matchMode, TrackAnnotation annotation)
+    {
+        string cleanLabel = label?.Trim() ?? string.Empty;
+        string labelFolded = NameMatcher.FoldName(cleanLabel);
+        if (labelFolded.Length == 0 || string.IsNullOrWhiteSpace(annotation.SourceId))
+            return false;
+
+        string entryKey = TrackEntry.MakeKey(cleanLabel, matchMode);
+        int existingIdx = FindEntryIndex(entryKey);
+        if (existingIdx >= 0)
+        {
+            var existing = _entries[existingIdx];
+            var list = existing.PublicEntry.Annotations is { Count: > 0 } prev
+                ? new List<TrackAnnotation>(prev)
+                : [new TrackAnnotation("manual", TrackAnnotationKind.Manual, string.Empty, string.Empty)];
+
+            int annIdx = list.FindIndex(a => string.Equals(a.SourceId, annotation.SourceId, StringComparison.Ordinal));
+            if (annIdx >= 0)
+            {
+                if (list[annIdx] == annotation)
+                    return false;
+                list[annIdx] = annotation;
+            }
+            else
+            {
+                list.Add(annotation);
+            }
+
+            _entries[existingIdx] = CreateInternalEntry(entryKey, existing.PublicEntry.Label, labelFolded, matchMode, list);
+            RebuildCaches();
+            return true;
+        }
+
+        _entries.Add(CreateInternalEntry(entryKey, cleanLabel, labelFolded, matchMode, [annotation]));
+        RebuildCaches();
+        return true;
+    }
+
+    public bool RemoveAnnotationSource(string entryKey, string sourceId)
+    {
+        if (string.IsNullOrWhiteSpace(entryKey) || string.IsNullOrWhiteSpace(sourceId))
+            return false;
+
+        int idx = FindEntryIndex(entryKey);
+        if (idx < 0) return false;
+
+        var current = _entries[idx].PublicEntry;
+        if (current.Annotations is not { Count: > 0 })
+            return false;
+
+        var remaining = current.Annotations
+            .Where(a => !string.Equals(a.SourceId, sourceId, StringComparison.Ordinal))
+            .ToList();
+        if (remaining.Count == current.Annotations.Count)
+            return false;
+
+        if (remaining.Count == 0)
+        {
+            _entries.RemoveAt(idx);
+        }
+        else if (remaining.Count == 1 && remaining[0].Kind == TrackAnnotationKind.Manual)
+        {
+            _entries[idx] = CreateInternalEntry(entryKey, current.Label, _entries[idx].LabelFolded, current.MatchMode, null);
+        }
+        else
+        {
+            _entries[idx] = CreateInternalEntry(entryKey, current.Label, _entries[idx].LabelFolded, current.MatchMode, remaining);
+        }
+
+        RebuildCaches();
+        return true;
+    }
+
+    public int RemoveByAnnotationKind(TrackAnnotationKind kind)
+    {
+        int changed = 0;
+        for (int i = _entries.Count - 1; i >= 0; i--)
+        {
+            var current = _entries[i].PublicEntry;
+            if (current.Annotations is not { Count: > 0 })
+                continue;
+
+            var remaining = current.Annotations.Where(a => a.Kind != kind).ToList();
+            if (remaining.Count == current.Annotations.Count)
+                continue;
+
+            changed++;
+            if (remaining.Count == 0)
+            {
+                _entries.RemoveAt(i);
+            }
+            else if (remaining.Count == 1 && remaining[0].Kind == TrackAnnotationKind.Manual)
+            {
+                _entries[i] = CreateInternalEntry(_entries[i].EntryKey, current.Label, _entries[i].LabelFolded, current.MatchMode, null);
+            }
+            else
+            {
+                _entries[i] = CreateInternalEntry(_entries[i].EntryKey, current.Label, _entries[i].LabelFolded, current.MatchMode, remaining);
+            }
+        }
+
+        if (changed > 0)
+            RebuildCaches();
+        return changed;
+    }
+
+    public IReadOnlyList<TrackEntry> GetEntriesByKind(TrackAnnotationKind kind)
+    {
+        if (_entries.Count == 0) return [];
+        var list = new List<TrackEntry>();
+        foreach (var e in _entries)
+        {
+            if (e.PublicEntry.Annotations is { Count: > 0 } anns && anns.Any(a => a.Kind == kind))
+                list.Add(e.PublicEntry);
+        }
+        return list;
     }
 
     public int AddEntries(IEnumerable<string> rawNames, TrackMatchMode matchMode = TrackMatchMode.Exact)
@@ -111,7 +314,8 @@ public sealed class TrackSet
             string entryKey = TrackEntry.MakeKey(cleanLabel, entry.MatchMode);
             if (!seen.Add(entryKey)) continue;
 
-            _entries.Add(CreateInternalEntry(entryKey, cleanLabel, labelFolded, entry.MatchMode));
+            var cleanAnns = entry.Annotations is { Count: > 0 } ? entry.Annotations.ToArray() : null;
+            _entries.Add(CreateInternalEntry(entryKey, cleanLabel, labelFolded, entry.MatchMode, cleanAnns));
         }
         RebuildCaches();
     }
@@ -241,7 +445,22 @@ public sealed class TrackSet
         return AddEntry(row.Label(nameMode), TrackMatchMode.Exact);
     }
 
-    private static InternalEntry CreateInternalEntry(string entryKey, string cleanLabel, string labelFolded, TrackMatchMode matchMode)
+    private int FindEntryIndex(string entryKey)
+    {
+        for (int i = 0; i < _entries.Count; i++)
+        {
+            if (string.Equals(_entries[i].EntryKey, entryKey, StringComparison.Ordinal))
+                return i;
+        }
+        return -1;
+    }
+
+    private static InternalEntry CreateInternalEntry(
+        string entryKey,
+        string cleanLabel,
+        string labelFolded,
+        TrackMatchMode matchMode,
+        IReadOnlyList<TrackAnnotation>? annotations)
     {
         string? labelPlain = null;
         if (matchMode == TrackMatchMode.Exact)
@@ -250,7 +469,7 @@ public sealed class TrackSet
             if (plainCandidate.Length > 0 && plainCandidate == labelFolded)
                 labelPlain = plainCandidate;
         }
-        return new InternalEntry(entryKey, labelFolded, labelPlain, matchMode, new TrackEntry(cleanLabel, matchMode));
+        return new InternalEntry(entryKey, labelFolded, labelPlain, matchMode, new TrackEntry(cleanLabel, matchMode, annotations));
     }
 
     private static bool EntryMatchesFolded(in InternalEntry entry, string fd, string fi, string pd, string pi)

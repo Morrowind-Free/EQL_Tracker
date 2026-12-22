@@ -18,16 +18,17 @@ public partial class App : Application
 
         var store = new SettingsStore();
         var settings = store.Load();
-        ThemeManager.Apply(settings.Theme, settings.BackgroundOpacity);
+        ThemeManager.Apply(settings.Theme, settings.BackgroundOpacity, settings.AccentColor);
 
         var window = new MainWindow(store, settings, SmokeTestMode);
         MainWindow = window;
 
         if (SmokeTestMode)
         {
-            // Verify Dark + Light theme swap, MainWindow, and MiniMapWindow layout pass
-            ThemeManager.Apply("Light", settings.BackgroundOpacity);
-            ThemeManager.Apply("Dark", settings.BackgroundOpacity);
+            // Verify Dark + Light theme & Accent swap, MainWindow, MiniMapWindow, SettingsWindow, and GuideWindow layout pass
+            ThemeManager.Apply("Light", settings.BackgroundOpacity, "Sky");
+            ThemeManager.Apply("Dark", settings.BackgroundOpacity, "Emerald");
+            ThemeManager.Apply("Dark", settings.BackgroundOpacity, settings.AccentColor);
             window.Show();
             window.UpdateLayout();
 
@@ -35,6 +36,8 @@ public partial class App : Application
             miniMap.Show();
             miniMap.UpdateLayout();
             miniMap.ForceClose();
+
+            window.RunSmokeTestChildWindows();
 
             window.Close();
             Shutdown(0);

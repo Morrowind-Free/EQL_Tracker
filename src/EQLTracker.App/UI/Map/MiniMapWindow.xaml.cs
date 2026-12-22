@@ -87,8 +87,8 @@ public partial class MiniMapWindow : Window
         {
             UiHelpers.SetTextIfChanged(TitleZoneText, Strings.Get("MiniMapTitle", lang));
             UiHelpers.SetVisibilityIfChanged(NoMapText, Visibility.Collapsed);
-            MapCanvas.SetMapData(null, _settings.Theme == "Light");
-            MapCanvas.UpdateFrame(false, 0, 0, 0, [], [], _settings.NameMode, _settings.MiniMapShowLabels, _settings.MiniMapShowAllSpawns, _settings.MiniMapAutoCenter, _settings.MiniMapZoom);
+            MapCanvas.SetMapData(null, _settings.Theme == "Light", _settings.AccentColor);
+            MapCanvas.UpdateFrame(false, 0, 0, 0, [], [], _settings.NameMode, _settings.MiniMapShowLabels, _settings.MiniMapShowAllSpawns, _settings.MiniMapAutoCenter, _settings.MiniMapZoom, _settings.MiniMapLabelMode, _settings.MiniMapLabelFontSize);
             return;
         }
 
@@ -127,7 +127,7 @@ public partial class MiniMapWindow : Window
 
         bool hasMap = _currentMap is not null && !_currentMap.IsEmpty;
         UiHelpers.SetVisibilityIfChanged(NoMapText, hasMap ? Visibility.Collapsed : Visibility.Visible);
-        MapCanvas.SetMapData(_currentMap, _settings.Theme == "Light");
+        MapCanvas.SetMapData(_currentMap, _settings.Theme == "Light", _settings.AccentColor);
         MapCanvas.UpdateFrame(
             true,
             snap.PlayerY,
@@ -139,7 +139,9 @@ public partial class MiniMapWindow : Window
             _settings.MiniMapShowLabels,
             _settings.MiniMapShowAllSpawns,
             _settings.MiniMapAutoCenter,
-            _settings.MiniMapZoom);
+            _settings.MiniMapZoom,
+            _settings.MiniMapLabelMode,
+            _settings.MiniMapLabelFontSize);
     }
 
     public void ForceClose()

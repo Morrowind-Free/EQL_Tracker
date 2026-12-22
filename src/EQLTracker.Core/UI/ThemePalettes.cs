@@ -1,11 +1,71 @@
 namespace EQLTracker.Core.UI;
 
 /// <summary>
-/// Framework-free color tokens for Dark and Light themes.
+/// Framework-free color tokens for Dark and Light themes with customizable accent presets.
 /// Window, card, row, and input alphas scale proportionally with BackgroundOpacity.
 /// </summary>
 public static class ThemePalettes
 {
+    public sealed record AccentPreset(string Id, string DarkHex, string LightHex);
+
+    public static readonly IReadOnlyList<AccentPreset> AccentPresets =
+    [
+        new("Default", "F0B849", "2563EB"),
+        new("Gold",    "F0B849", "D97706"),
+        new("Sky",     "38BDF8", "0284C7"),
+        new("Emerald", "34D399", "059669"),
+        new("Violet",  "A78BFA", "7C3AED"),
+        new("Crimson", "F87171", "DC2626"),
+        new("Amber",   "FB923C", "EA580C"),
+        new("Teal",    "2DD4BF", "0D9488"),
+    ];
+
+    public static string NormalizeAccentName(string? accentColor)
+    {
+        if (string.IsNullOrWhiteSpace(accentColor))
+            return "Default";
+
+        string trimmed = accentColor.Trim();
+        foreach (var preset in AccentPresets)
+        {
+            if (string.Equals(preset.Id, trimmed, StringComparison.OrdinalIgnoreCase))
+                return preset.Id;
+        }
+
+        if (TryParseHexRgb(trimmed, out string rgb))
+            return $"#{rgb}";
+
+        return "Default";
+    }
+
+    public static string ResolveAccentRgb(string? accentColor, bool isLight)
+    {
+        string normalized = NormalizeAccentName(accentColor);
+        foreach (var preset in AccentPresets)
+        {
+            if (string.Equals(preset.Id, normalized, StringComparison.OrdinalIgnoreCase))
+                return isLight ? preset.LightHex : preset.DarkHex;
+        }
+
+        if (TryParseHexRgb(normalized, out string rgb))
+            return rgb;
+
+        return isLight ? "2563EB" : "F0B849";
+    }
+
+    private static bool TryParseHexRgb(string raw, out string rgb)
+    {
+        rgb = string.Empty;
+        string s = raw.StartsWith('#') ? raw[1..] : raw;
+        if (s.Length != 6) return false;
+        foreach (char c in s)
+        {
+            if (!Uri.IsHexDigit(c)) return false;
+        }
+        rgb = s.ToUpperInvariant();
+        return true;
+    }
+
     public static readonly string[] RequiredKeys =
     [
         "WindowBgBrush",
@@ -36,13 +96,17 @@ public static class ThemePalettes
         "PetDotBrush",
     ];
 
-    public static IReadOnlyDictionary<string, string> GetPalette(string themeName, double backgroundOpacity = 0.88)
+    public static IReadOnlyDictionary<string, string> GetPalette(
+        string themeName,
+        double backgroundOpacity = 0.88,
+        string? accentColor = null)
     {
         double opacity = Math.Clamp(double.IsFinite(backgroundOpacity) ? backgroundOpacity : 0.88, 0.35, 0.98);
         byte bgAlpha = (byte)Math.Clamp((int)Math.Round(opacity * 255), 89, 250);
         string bgAlphaHex = bgAlpha.ToString("X2");
 
         bool isLight = string.Equals(themeName, "Light", StringComparison.OrdinalIgnoreCase);
+        string accentRgb = ResolveAccentRgb(accentColor, isLight);
 
         if (isLight)
         {
@@ -57,14 +121,14 @@ public static class ThemePalettes
                 ["CardElevatedBrush"] = "#F2FFFFFF",
                 ["RowBgBrush"] = $"#{rowAlpha}FFFFFF",
                 ["RowHoverBrush"] = "#160F172A",
-                ["RowTrackedBrush"] = "#242563EB",
+                ["RowTrackedBrush"] = $"#24{accentRgb}",
                 ["BorderBrush"] = "#261E293B",
                 ["DividerBrush"] = "#181E293B",
                 ["TextPrimaryBrush"] = "#FF0F172A",
                 ["TextSecondaryBrush"] = "#FF475569",
                 ["TextMutedBrush"] = "#FF64748B",
-                ["AccentBrush"] = "#FF2563EB",
-                ["AccentSoftBrush"] = "#1E2563EB",
+                ["AccentBrush"] = $"#FF{accentRgb}",
+                ["AccentSoftBrush"] = $"#1E{accentRgb}",
                 ["GoodBrush"] = "#FF16A34A",
                 ["GoodSoftBrush"] = "#1E16A34A",
                 ["InfoBrush"] = "#FF0284C7",
@@ -92,14 +156,14 @@ public static class ThemePalettes
             ["CardElevatedBrush"] = "#E61B212E",
             ["RowBgBrush"] = $"#{darkRowAlpha}FFFFFF",
             ["RowHoverBrush"] = "#24FFFFFF",
-            ["RowTrackedBrush"] = "#2BF0B849",
+            ["RowTrackedBrush"] = $"#2B{accentRgb}",
             ["BorderBrush"] = "#2CFFFFFF",
             ["DividerBrush"] = "#18FFFFFF",
             ["TextPrimaryBrush"] = "#FFF3F6FA",
             ["TextSecondaryBrush"] = "#FF9AA6B8",
             ["TextMutedBrush"] = "#FF6E7B8F",
-            ["AccentBrush"] = "#FFF0B849",
-            ["AccentSoftBrush"] = "#28F0B849",
+            ["AccentBrush"] = $"#FF{accentRgb}",
+            ["AccentSoftBrush"] = $"#28{accentRgb}",
             ["GoodBrush"] = "#FF34D399",
             ["GoodSoftBrush"] = "#2234D399",
             ["InfoBrush"] = "#FF60A5FA",

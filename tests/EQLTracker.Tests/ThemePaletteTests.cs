@@ -73,17 +73,38 @@ public sealed class ThemePaletteTests
             "TipCloseMiniMap", "PausedBadge", "CollapsedPaused",
             "TrackAddBtn", "TipTrackAddBtn", "TrackAddPlaceholder", "TrackMatchExact",
             "TrackMatchContains", "TipTrackMatchExact", "TipTrackMatchContains", "TrackAddConfirm",
-            "QuickTrackFmt", "TipSearchQuickTrack", "WaitingCollapsedFmt", "FooterCountFmt"
+            "QuickTrackFmt", "TipSearchQuickTrack", "WaitingCollapsedFmt", "FooterCountFmt",
+            "RaidZone", "BtnEpic", "BtnRace", "BtnBis", "TipGuideEpic", "TipGuideRace", "TipGuideBis",
+            "TipSettings", "TipDonate", "DonateComingSoon", "TipCloseWindow", "TipOpenWiki",
+            "SettingsTitle", "SecAppearance", "LblTheme", "ThemeDark", "ThemeLight", "LblLang",
+            "LblAccent", "LblCustomHex", "BtnApply", "ChkShowDonate", "SecMiniMap", "LblMapLabelMode",
+            "MapModeSmart", "MapModeNearest", "MapModeCompact", "LblMapFontSize", "ChkPauseCollapsed",
+            "ChkAdaptiveRefresh", "SecMemory", "MemoryConnectedFmt", "SecCache", "ChkBackgroundCache",
+            "CacheStatsFmt", "BtnSyncAll", "BtnSyncZone", "BtnSyncEpic", "BtnSyncRace", "BtnSyncBis",
+            "BtnSyncWiki", "BtnCancel", "BtnClearCache", "SyncStarting", "SyncFetchingEpic",
+            "SyncFetchingRaces", "SyncFetchingZone", "SyncFetchingBis", "SyncFetchingWiki",
+            "SyncDone", "SyncCancelled", "SyncError", "SyncNeedZone", "SyncCacheCleared",
+            "GuideTitle", "BtnSyncZoneShort", "BtnClearTab", "InstanceAll", "InstanceNormal",
+            "InstanceRaid", "ChkAllZones", "GuideFilterPlaceholder", "BisGroupByMob", "BisListByItem",
+            "LblClassFilter", "BtnSelectAll", "BtnSelectNone", "LblRaceFilter", "LblSlotFilter",
+            "GuideNoZone", "GuideFooterCountFmt", "GuideCacheEmptyEpic", "GuideCacheEmptyBis",
+            "GuideEmptyFiltered", "TagRace", "BisDropsFromPrefix", "QuestKindKill",
+            "QuestKindTalk", "QuestKindGather", "QuestKindCombine", "WikiOpenBtn",
+            "HoverDropsFrom", "HoverNotableDrops", "HoverNotCached", "HoverFetchNow"
         ];
 
         foreach (string key in keys)
         {
             string val = Strings.Get(key, lang);
             Assert.False(string.IsNullOrWhiteSpace(val), $"Empty localization for {key} ({lang})");
-            if (key != "Opacity" || !Strings.IsEnglish(lang))
+            if (key is not ("Opacity" or "BtnEpic" or "BtnBis") || !Strings.IsEnglish(lang))
                 Assert.NotEqual(key, val);
             if (key == "FooterCountFmt")
                 Assert.False(string.IsNullOrWhiteSpace(string.Format(val, 1, 2)));
+            else if (key == "MemoryConnectedFmt")
+                Assert.False(string.IsNullOrWhiteSpace(string.Format(val, 123, "abc", "sig")));
+            else if (key == "CacheStatsFmt")
+                Assert.False(string.IsNullOrWhiteSpace(string.Format(val, 1, 2, 3, 4, 5, 6, "1 MB", "12:00")));
             else if (key.EndsWith("Fmt", StringComparison.Ordinal))
                 Assert.False(string.IsNullOrWhiteSpace(string.Format(val, "sample")));
         }
@@ -106,6 +127,22 @@ public sealed class ThemePaletteTests
 
         var row = new SpawnRow(1, SpawnKind.Mob, 10, "a bat", "a_bat01", 1, 2, 3, 100, 5, new RelativeDirection(DirectionSlice.Ahead, VerticalPitch.Level, 5, 5));
         Assert.Contains("a bat", Strings.RowTooltip(row, lang));
+    }
+
+    [Fact]
+    public void AccentPresets_AndCustomHex_ResolveValidPalettes()
+    {
+        foreach (var preset in ThemePalettes.AccentPresets)
+        {
+            var dark = ThemePalettes.GetPalette("Dark", 0.88, preset.Id);
+            var light = ThemePalettes.GetPalette("Light", 0.88, preset.Id);
+            Assert.Matches("^#[0-9A-Fa-f]{8}$", dark["AccentBrush"]);
+            Assert.Matches("^#[0-9A-Fa-f]{8}$", light["AccentBrush"]);
+        }
+
+        var custom = ThemePalettes.GetPalette("Dark", 0.88, "#112233");
+        Assert.Equal("#FF112233", custom["AccentBrush"]);
+        Assert.Equal("#28112233", custom["AccentSoftBrush"]);
     }
 
     private static byte AlphaOf(string hex) =>

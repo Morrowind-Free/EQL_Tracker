@@ -246,10 +246,11 @@
                             BorderBrush="{DynamicResource DividerBrush}"
                             BorderThickness="0,0,0,1"
                             CornerRadius="5"
+                            Padding="0,2"
                             Cursor="Hand">
                         <GridViewRowPresenter Columns="{TemplateBinding GridView.ColumnCollection}"
                                               Content="{TemplateBinding Content}"
-                                              Height="26"
+                                              MinHeight="24"
                                               VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>

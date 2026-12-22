@@ -1,6 +1,7 @@
 using System.IO;
 using EQLTracker.App.Platform;
 using EQLTracker.Core.Config;
+using EQLTracker.Core.Data;
 using EQLTracker.Core.Memory;
 using EQLTracker.Core.Tracking;
 
@@ -36,7 +37,13 @@ public sealed record TrackerUiSnapshot(
     int TotalLivingCount,
     IReadOnlySet<uint> TrackedSpawnIds,
     bool IsPartialSnapshot,
-    string MapZoneFile = "")
+    string MapZoneFile = "",
+    string CanonicalZoneKey = "",
+    string CanonicalZoneName = "",
+    bool IsRaidInstance = false,
+    string ActivePresetZoneKey = "",
+    IReadOnlyList<TrackEntry>? ActiveTrackEntries = null,
+    string OffsetSource = "")
 {
     public string EffectiveZoneName =>
         InstanceId != 0 && !string.IsNullOrEmpty(HeldName) ? HeldName : ZoneName;
@@ -266,6 +273,83 @@ public sealed class TrackerEngine : IDisposable
         if (updatedPresets is not null)
             ZonePresetsChanged?.Invoke(updatedPresets);
         EmitRecomputedFromLastState();
+    }
+
+    public bool SetAnnotatedTarget(string label, TrackAnnotation annotation, TrackMatchMode matchMode = TrackMatchMode.Exact)
+    {
+        IReadOnlyDictionary<string, IReadOnlyList<TrackRuleSetting>>? updatedPresets = null;
+        bool changed;
+        lock (_sync)
+        {
+            if (_disposed) return false;
+            changed = _trackSet.AddOrMergeAnnotation(label, matchMode, annotation);
+            if (!changed) return false;
+
+            if (string.IsNullOrEmpty(_activeZoneKey))
+                _hasPendingPreZoneAdds = true;
+            else
+                updatedPresets = CommitCurrentZonePresetLocked();
+
+            _consecutiveIdleTicks = 0;
+            SignalWakeLocked();
+        }
+        if (updatedPresets is not null)
+            ZonePresetsChanged?.Invoke(updatedPresets);
+        EmitRecomputedFromLastState();
+        return true;
+    }
+
+    public bool RemoveAnnotationSource(string entryKey, string sourceId)
+    {
+        IReadOnlyDictionary<string, IReadOnlyList<TrackRuleSetting>>? updatedPresets;
+        bool changed;
+        lock (_sync)
+        {
+            if (_disposed) return false;
+            changed = _trackSet.RemoveAnnotationSource(entryKey, sourceId);
+            if (!changed) return false;
+            if (_trackSet.Count == 0)
+            {
+                _hasPendingPreZoneAdds = false;
+                _chimeTracker.Reset();
+            }
+            updatedPresets = CommitCurrentZonePresetLocked();
+            _consecutiveIdleTicks = 0;
+            SignalWakeLocked();
+        }
+        if (updatedPresets is not null)
+            ZonePresetsChanged?.Invoke(updatedPresets);
+        EmitRecomputedFromLastState();
+        return true;
+    }
+
+    public int ClearTrackedByKind(TrackAnnotationKind kind)
+    {
+        IReadOnlyDictionary<string, IReadOnlyList<TrackRuleSetting>>? updatedPresets;
+        int removed;
+        lock (_sync)
+        {
+            if (_disposed) return 0;
+            removed = _trackSet.RemoveByAnnotationKind(kind);
+            if (removed == 0) return 0;
+            if (_trackSet.Count == 0)
+            {
+                _hasPendingPreZoneAdds = false;
+                _chimeTracker.Reset();
+            }
+            updatedPresets = CommitCurrentZonePresetLocked();
+            _consecutiveIdleTicks = 0;
+            SignalWakeLocked();
+        }
+        if (updatedPresets is not null)
+            ZonePresetsChanged?.Invoke(updatedPresets);
+        EmitRecomputedFromLastState();
+        return removed;
+    }
+
+    public IReadOnlyList<TrackEntry> GetCurrentTrackEntries()
+    {
+        lock (_sync) return _trackSet.Entries;
     }
 
     public void SelectPid(int pid)
@@ -677,9 +761,24 @@ public sealed class TrackerEngine : IDisposable
             var preZoneEntries = _trackSet.Entries.ToArray();
             _trackSet.ReplaceAll(savedRules is null
                 ? []
-                : savedRules.Select(r => new TrackEntry(r.Label, r.ToMatchMode())));
+                : savedRules.Select(r => new TrackEntry(r.Label, r.ToMatchMode(), r.Annotations)));
             foreach (var entry in preZoneEntries)
-                _trackSet.AddEntry(entry.Label, entry.MatchMode);
+            {
+                if (entry.Annotations is { Count: > 0 })
+                {
+                    foreach (var ann in entry.Annotations)
+                    {
+                        if (ann.Kind == TrackAnnotationKind.Manual)
+                            _trackSet.AddEntry(entry.Label, entry.MatchMode);
+                        else
+                            _trackSet.AddOrMergeAnnotation(entry.Label, entry.MatchMode, ann);
+                    }
+                }
+                else
+                {
+                    _trackSet.AddEntry(entry.Label, entry.MatchMode);
+                }
+            }
             _hasPendingPreZoneAdds = false;
             updatedPresets = CommitCurrentZonePresetLocked();
         }
@@ -688,7 +787,7 @@ public sealed class TrackerEngine : IDisposable
             _hasPendingPreZoneAdds = false;
             _trackSet.ReplaceAll(savedRules is null
                 ? []
-                : savedRules.Select(r => new TrackEntry(r.Label, r.ToMatchMode())));
+                : savedRules.Select(r => new TrackEntry(r.Label, r.ToMatchMode(), r.Annotations)));
         }
     }
 
@@ -744,6 +843,8 @@ public sealed class TrackerEngine : IDisposable
         bool isPartial = mode == RefreshMode.TrackedOnly;
         shouldChime = false;
 
+        IReadOnlyList<TrackEntry> activeEntries;
+        var zoneIdentity = ZoneAliasRegistry.Resolve(world.ZoneFile, world.MapZoneFile, world.ZoneName, world.HeldName, world.InstanceId);
         lock (_sync)
         {
             var settings = _settings;
@@ -751,7 +852,9 @@ public sealed class TrackerEngine : IDisposable
             _lastConnected = new ConnectedCache(world, offsets, clients, pid, hwnd, gameDir);
             _lastNonConnected = null;
 
-            string zoneKey = NormalizeZoneKey(world.ZoneFile, world.ZoneName, world.MapZoneFile);
+            string zoneKey = string.IsNullOrEmpty(zoneIdentity.PresetZoneKey)
+                ? NormalizeZoneKey(world.ZoneFile, world.ZoneName, world.MapZoneFile)
+                : zoneIdentity.PresetZoneKey;
             ApplyZoneTransitionLocked(zoneKey, out updatedPresets);
 
             hits = FilterSortEngine.CollectHits(world, _trackSet, out var matchedEntryKeys);
@@ -798,6 +901,7 @@ public sealed class TrackerEngine : IDisposable
                 }
                 missingEntries = missingList;
             }
+            activeEntries = _trackSet.Entries;
         }
 
         if (updatedPresets is not null)
@@ -837,7 +941,13 @@ public sealed class TrackerEngine : IDisposable
             totalLiving,
             trackedIds,
             isPartial,
-            world.MapZoneFile);
+            world.MapZoneFile,
+            zoneIdentity.BaseZoneKey,
+            zoneIdentity.CanonicalName,
+            zoneIdentity.Mode == ZoneInstanceMode.Raid,
+            zoneIdentity.PresetZoneKey,
+            activeEntries,
+            offsets.Source);
     }
 
     private GameProcessInfo PickClient(IReadOnlyList<GameProcessInfo> clients)

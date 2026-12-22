@@ -1,10 +1,16 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using EQLTracker.Core.Map;
 using EQLTracker.Core.Tracking;
+using EQLTracker.Core.UI;
 
 namespace EQLTracker.Core.Config;
 
-public sealed record TrackRuleSetting(string Label, string MatchMode = "exact")
+public sealed record TrackRuleSetting(
+    string Label,
+    string MatchMode = "exact",
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<TrackAnnotation>? Annotations = null)
 {
     public TrackMatchMode ToMatchMode() =>
         string.Equals(MatchMode, "contains", StringComparison.OrdinalIgnoreCase)
@@ -12,12 +18,16 @@ public sealed record TrackRuleSetting(string Label, string MatchMode = "exact")
             : TrackMatchMode.Exact;
 
     public static TrackRuleSetting FromEntry(TrackEntry entry) =>
-        new(entry.Label, entry.MatchMode == TrackMatchMode.Contains ? "contains" : "exact");
+        new(
+            entry.Label,
+            entry.MatchMode == TrackMatchMode.Contains ? "contains" : "exact",
+            entry.Annotations is { Count: > 0 } ? entry.Annotations.ToArray() : null);
 }
 
 public sealed record AppSettings
 {
     public string Theme { get; init; } = "Dark";
+    public string AccentColor { get; init; } = "Default";
     public string Language { get; init; } = "zh-CN";
     public double BackgroundOpacity { get; init; } = 0.88;
     public bool Topmost { get; init; } = true;
@@ -25,6 +35,8 @@ public sealed record AppSettings
     public bool Collapsed { get; init; } = false;
     public bool PauseWhenCollapsed { get; init; } = true;
     public bool AdaptiveRefresh { get; init; } = true;
+    public bool ShowDonateButton { get; init; } = true;
+    public bool BackgroundCacheEnabled { get; init; } = true;
 
     public double? WindowLeft { get; init; }
     public double? WindowTop { get; init; }
@@ -58,6 +70,15 @@ public sealed record AppSettings
     public bool MiniMapShowLabels { get; init; } = true;
     public bool MiniMapShowAllSpawns { get; init; } = false;
     public string MiniMapPack { get; init; } = "Default";
+    public string MiniMapLabelMode { get; init; } = "smart";
+    public double MiniMapLabelFontSize { get; init; } = 10.0;
+
+    public double? GuideWindowLeft { get; init; }
+    public double? GuideWindowTop { get; init; }
+    public double GuideWindowWidth { get; init; } = 480;
+    public double GuideWindowHeight { get; init; } = 560;
+    public double? SettingsWindowLeft { get; init; }
+    public double? SettingsWindowTop { get; init; }
 
     public IReadOnlyList<string> ColumnOrder { get; init; } = DefaultColumnOrder;
     public IReadOnlyDictionary<string, double> ColumnWidths { get; init; } = DefaultColumnWidths;
@@ -82,6 +103,7 @@ public sealed record AppSettings
     public AppSettings Clamp() => this with
     {
         Theme = Theme is "Light" or "Dark" ? Theme : "Dark",
+        AccentColor = ThemePalettes.NormalizeAccentName(AccentColor),
         Language = Language is "en-US" or "zh-CN" ? Language : "zh-CN",
         BackgroundOpacity = Math.Clamp(double.IsFinite(BackgroundOpacity) ? BackgroundOpacity : 0.88, 0.35, 0.98),
         WindowLeft = WindowLeft is double wl && double.IsFinite(wl) ? wl : null,
@@ -102,6 +124,14 @@ public sealed record AppSettings
         MiniMapHeight = Math.Clamp(double.IsFinite(MiniMapHeight) ? MiniMapHeight : 360, 240, 1200),
         MiniMapZoom = Math.Clamp(double.IsFinite(MiniMapZoom) ? MiniMapZoom : 1.0, 0.2, 20.0),
         MiniMapPack = EqMapLoader.NormalizePackName(MiniMapPack),
+        MiniMapLabelMode = MiniMapLabelMode is "smart" or "nearest_per_name" or "compact_all" ? MiniMapLabelMode : "smart",
+        MiniMapLabelFontSize = Math.Clamp(double.IsFinite(MiniMapLabelFontSize) ? MiniMapLabelFontSize : 10.0, 8.5, 12.0),
+        GuideWindowLeft = GuideWindowLeft is double gl && double.IsFinite(gl) ? gl : null,
+        GuideWindowTop = GuideWindowTop is double gt && double.IsFinite(gt) ? gt : null,
+        GuideWindowWidth = Math.Clamp(double.IsFinite(GuideWindowWidth) ? GuideWindowWidth : 480, 360, 1200),
+        GuideWindowHeight = Math.Clamp(double.IsFinite(GuideWindowHeight) ? GuideWindowHeight : 560, 340, 1200),
+        SettingsWindowLeft = SettingsWindowLeft is double sl && double.IsFinite(sl) ? sl : null,
+        SettingsWindowTop = SettingsWindowTop is double st && double.IsFinite(st) ? st : null,
         ColumnOrder = NormalizeColumnOrder(ColumnOrder),
         ColumnWidths = NormalizeColumnWidths(ColumnWidths),
         ZoneTrackPresets = NormalizeZoneTrackPresets(ZoneTrackPresets),
@@ -174,7 +204,11 @@ public sealed record AppSettings
                 string key = TrackEntry.MakeKey(label, mode);
                 if (key.Length == 0 || !seen.Add(key))
                     continue;
-                list.Add(new TrackRuleSetting(label, mode == TrackMatchMode.Contains ? "contains" : "exact"));
+                var cleanAnns = rule.Annotations is { Count: > 0 }
+                    ? rule.Annotations.Where(a => a is not null && !string.IsNullOrWhiteSpace(a.SourceId)).ToArray()
+                    : null;
+                if (cleanAnns is { Length: 0 }) cleanAnns = null;
+                list.Add(new TrackRuleSetting(label, mode == TrackMatchMode.Contains ? "contains" : "exact", cleanAnns));
             }
 
             if (list.Count > 0)

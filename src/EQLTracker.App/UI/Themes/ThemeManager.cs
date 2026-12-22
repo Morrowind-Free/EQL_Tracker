@@ -8,9 +8,9 @@ public static class ThemeManager
 {
     private const int PaletteDictionaryIndex = 0;
 
-    public static void Apply(string themeName, double backgroundOpacity)
+    public static void Apply(string themeName, double backgroundOpacity, string? accentColor = null)
     {
-        var palette = ThemePalettes.GetPalette(themeName, backgroundOpacity);
+        var palette = ThemePalettes.GetPalette(themeName, backgroundOpacity, accentColor);
         var dict = new ResourceDictionary();
 
         foreach (var (key, hex) in palette)

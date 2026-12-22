@@ -18,8 +18,13 @@ public sealed class SettingsAndCacheTests
             var original = new AppSettings
             {
                 Theme = "Light",
+                AccentColor = "Emerald",
                 Language = "en-US",
                 BackgroundOpacity = 0.75,
+                ShowDonateButton = false,
+                BackgroundCacheEnabled = false,
+                MiniMapLabelMode = "nearest_per_name",
+                MiniMapLabelFontSize = 11.5,
                 WindowWidth = 600,
                 WindowHeight = 700,
                 ShowPet = true,
@@ -32,8 +37,13 @@ public sealed class SettingsAndCacheTests
 
             var loaded = store.Load();
             Assert.Equal("Light", loaded.Theme);
+            Assert.Equal("Emerald", loaded.AccentColor);
             Assert.Equal("en-US", loaded.Language);
             Assert.Equal(0.75, loaded.BackgroundOpacity);
+            Assert.False(loaded.ShowDonateButton);
+            Assert.False(loaded.BackgroundCacheEnabled);
+            Assert.Equal("nearest_per_name", loaded.MiniMapLabelMode);
+            Assert.Equal(11.5, loaded.MiniMapLabelFontSize);
             Assert.True(loaded.ShowPet);
             Assert.False(loaded.ShowPlayer);
             Assert.Equal("darish", loaded.Contain);

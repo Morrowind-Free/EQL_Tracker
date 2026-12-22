@@ -30,11 +30,15 @@ public sealed class SpawnItemVm : ObservableItem
     private string _directionText = string.Empty;
     private string _distanceText = string.Empty;
     private string _displayLabel = string.Empty;
+    private string _noteText = string.Empty;
+    private bool _hasNote;
+    private string _wikiTitle = string.Empty;
     private string _coordsText = string.Empty;
     private Brush _rowBg = Brushes.Transparent;
     private Brush _accentRuleBrush = Brushes.Transparent;
     private Brush _starBrush = Brushes.Gray;
     private Brush _kindDotBrush = Brushes.Gray;
+    private Brush _noteBrush = Brushes.Gray;
     private FontWeight _nameWeight = FontWeights.Normal;
 
     private bool _hasInitialized;
@@ -56,16 +60,21 @@ public sealed class SpawnItemVm : ObservableItem
     public SpawnItemVm(uint spawnId) => SpawnId = spawnId;
 
     public SpawnRow Row { get; private set; } = null!;
+    public IReadOnlyList<TrackAnnotation>? ActiveAnnotations { get; private set; }
     public bool IsTracked { get => _isTracked; private set => SetField(ref _isTracked, value); }
     public string LevelText { get => _levelText; private set => SetField(ref _levelText, value); }
     public string DirectionText { get => _directionText; private set => SetField(ref _directionText, value); }
     public string DistanceText { get => _distanceText; private set => SetField(ref _distanceText, value); }
     public string DisplayLabel { get => _displayLabel; private set => SetField(ref _displayLabel, value); }
+    public string NoteText { get => _noteText; private set => SetField(ref _noteText, value); }
+    public bool HasNote { get => _hasNote; private set => SetField(ref _hasNote, value); }
+    public string WikiTitle { get => _wikiTitle; private set => SetField(ref _wikiTitle, value); }
     public string CoordsText { get => _coordsText; private set => SetField(ref _coordsText, value); }
     public Brush RowBg { get => _rowBg; private set => SetField(ref _rowBg, value); }
     public Brush AccentRuleBrush { get => _accentRuleBrush; private set => SetField(ref _accentRuleBrush, value); }
     public Brush StarBrush { get => _starBrush; private set => SetField(ref _starBrush, value); }
     public Brush KindDotBrush { get => _kindDotBrush; private set => SetField(ref _kindDotBrush, value); }
+    public Brush NoteBrush { get => _noteBrush; private set => SetField(ref _noteBrush, value); }
     public FontWeight NameWeight { get => _nameWeight; private set => SetField(ref _nameWeight, value); }
 
     public void UpdateFromRow(
@@ -77,9 +86,14 @@ public sealed class SpawnItemVm : ObservableItem
         Brush rowBg,
         Brush accentRuleBrush,
         Brush starBrush,
-        Brush kindDotBrush)
+        Brush kindDotBrush,
+        string noteText = "",
+        string? wikiTitle = null,
+        IReadOnlyList<TrackAnnotation>? annotations = null,
+        Brush? noteBrush = null)
     {
         Row = row;
+        ActiveAnnotations = annotations;
         bool init = !_hasInitialized;
 
         if (init || row.Level != _lastLevel)
@@ -135,6 +149,18 @@ public sealed class SpawnItemVm : ObservableItem
             NameWeight = isTracked ? FontWeights.SemiBold : FontWeights.Normal;
         }
 
+        string safeNote = noteText ?? string.Empty;
+        if (!string.Equals(_noteText, safeNote, StringComparison.Ordinal))
+        {
+            NoteText = safeNote;
+            HasNote = safeNote.Length > 0;
+        }
+        string safeWiki = !string.IsNullOrWhiteSpace(wikiTitle) ? wikiTitle! : row.DisplayName;
+        if (!string.Equals(_wikiTitle, safeWiki, StringComparison.Ordinal))
+            WikiTitle = safeWiki;
+        if (noteBrush is not null && !ReferenceEquals(_noteBrush, noteBrush))
+            NoteBrush = noteBrush;
+
         _lastLang = lang;
         _hasInitialized = true;
     }
@@ -146,6 +172,10 @@ public sealed class TrackedHitVm : ObservableItem
     private string _directionText = string.Empty;
     private string _distanceText = string.Empty;
     private string _nameText = string.Empty;
+    private string _noteText = string.Empty;
+    private bool _hasNote;
+    private string _wikiTitle = string.Empty;
+    private string _rawName = string.Empty;
     private string _locText = string.Empty;
     private string _copyTooltip = string.Empty;
     private string _untrackTooltip = string.Empty;
@@ -165,17 +195,30 @@ public sealed class TrackedHitVm : ObservableItem
 
     public TrackedHitVm(uint spawnId) => SpawnId = spawnId;
 
+    public IReadOnlyList<TrackAnnotation>? ActiveAnnotations { get; private set; }
     public string UntrackKey { get => _untrackKey; private set => SetField(ref _untrackKey, value); }
     public string DirectionText { get => _directionText; private set => SetField(ref _directionText, value); }
     public string DistanceText { get => _distanceText; private set => SetField(ref _distanceText, value); }
     public string NameText { get => _nameText; private set => SetField(ref _nameText, value); }
+    public string NoteText { get => _noteText; private set => SetField(ref _noteText, value); }
+    public bool HasNote { get => _hasNote; private set => SetField(ref _hasNote, value); }
+    public string WikiTitle { get => _wikiTitle; private set => SetField(ref _wikiTitle, value); }
+    public string RawName { get => _rawName; private set => SetField(ref _rawName, value); }
     public string LocText { get => _locText; private set => SetField(ref _locText, value); }
     public string CopyTooltip { get => _copyTooltip; private set => SetField(ref _copyTooltip, value); }
     public string UntrackTooltip { get => _untrackTooltip; private set => SetField(ref _untrackTooltip, value); }
 
-    public void UpdateFromHit(TrackedHit hit, string nameMode, string lang, string copyTooltip, string untrackTooltip)
+    public void UpdateFromHit(
+        TrackedHit hit,
+        string nameMode,
+        string lang,
+        string copyTooltip,
+        string untrackTooltip,
+        string noteText = "",
+        string? wikiTitle = null)
     {
         bool init = !_hasInitialized;
+        ActiveAnnotations = hit.Annotations;
         UntrackKey = string.IsNullOrEmpty(hit.MatchedEntryKey) ? hit.MatchedLabel : hit.MatchedEntryKey;
 
         if (init || hit.Direction.Slice != _lastSlice || hit.Direction.Pitch != _lastPitch ||
@@ -214,6 +257,18 @@ public sealed class TrackedHitVm : ObservableItem
 
         CopyTooltip = copyTooltip;
         UntrackTooltip = untrackTooltip;
+        string safeNote = noteText ?? string.Empty;
+        if (!string.Equals(_noteText, safeNote, StringComparison.Ordinal))
+        {
+            NoteText = safeNote;
+            HasNote = safeNote.Length > 0;
+        }
+        string safeRaw = string.IsNullOrEmpty(hit.DisplayName) ? rawName : hit.DisplayName;
+        if (!string.Equals(_rawName, safeRaw, StringComparison.Ordinal))
+            RawName = safeRaw;
+        string safeWiki = !string.IsNullOrWhiteSpace(wikiTitle) ? wikiTitle! : safeRaw;
+        if (!string.Equals(_wikiTitle, safeWiki, StringComparison.Ordinal))
+            WikiTitle = safeWiki;
         _lastLang = lang;
         _hasInitialized = true;
     }
@@ -223,6 +278,9 @@ public sealed class MissingTrackedVm : ObservableItem
 {
     private string _display = string.Empty;
     private string _untrackTooltip = string.Empty;
+    private string _noteText = string.Empty;
+    private bool _hasNote;
+    private string _wikiTitle = string.Empty;
 
     public string EntryKey { get; }
 
@@ -230,11 +288,22 @@ public sealed class MissingTrackedVm : ObservableItem
 
     public string Display { get => _display; private set => SetField(ref _display, value); }
     public string UntrackTooltip { get => _untrackTooltip; private set => SetField(ref _untrackTooltip, value); }
+    public string NoteText { get => _noteText; private set => SetField(ref _noteText, value); }
+    public bool HasNote { get => _hasNote; private set => SetField(ref _hasNote, value); }
+    public string WikiTitle { get => _wikiTitle; private set => SetField(ref _wikiTitle, value); }
 
-    public void UpdateFrom(string display, string untrackTooltip)
+    public void UpdateFrom(string display, string untrackTooltip, string noteText = "", string wikiTitle = "")
     {
         Display = display;
         UntrackTooltip = untrackTooltip;
+        string safeNote = noteText ?? string.Empty;
+        if (!string.Equals(_noteText, safeNote, StringComparison.Ordinal))
+        {
+            NoteText = safeNote;
+            HasNote = safeNote.Length > 0;
+        }
+        if (!string.Equals(_wikiTitle, wikiTitle, StringComparison.Ordinal))
+            WikiTitle = wikiTitle;
     }
 }
 

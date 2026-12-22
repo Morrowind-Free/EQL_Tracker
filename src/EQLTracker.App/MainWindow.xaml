@@ -79,27 +79,13 @@
 
                     <!-- Header Action Icons -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="BtnMiniMap" Style="{StaticResource IconBtn}" Click="BtnMiniMap_Click">
+        <Button x:Name="BtnMiniMap" Style="{StaticResource IconBtn}" Click="BtnMiniMap_Click">
                             <Path x:Name="IconMiniMap" Data="{x:Static themes:IconPaths.MapFold}"
                                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                   StrokeThickness="1.7" Width="14" Height="14" Stretch="Uniform"/>
                         </Button>
-                        <Button x:Name="BtnTheme" Style="{StaticResource IconBtn}" Click="BtnTheme_Click">
-                            <Path x:Name="IconTheme" Data="{x:Static themes:IconPaths.Sun}"
-                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="1.7" Width="14" Height="14" Stretch="Uniform"/>
-                        </Button>
-                        <Button x:Name="BtnLang" Style="{StaticResource IconBtn}" Click="BtnLang_Click">
-                            <TextBlock x:Name="LangLabel" Text="中" FontSize="11" FontWeight="SemiBold"
-                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                        </Button>
                         <Button x:Name="BtnSound" Style="{StaticResource IconBtn}" Click="BtnSound_Click">
                             <Path x:Name="IconSound" Data="{x:Static themes:IconPaths.Bell}"
-                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="1.7" Width="14" Height="14" Stretch="Uniform"/>
-                        </Button>
-                        <Button x:Name="BtnOpacity" Style="{StaticResource IconBtn}" Click="BtnOpacity_Click">
-                            <Path Data="{x:Static themes:IconPaths.Sliders}"
                                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                   StrokeThickness="1.7" Width="14" Height="14" Stretch="Uniform"/>
                         </Button>
@@ -107,6 +93,16 @@
                             <Path x:Name="IconPin" Data="{x:Static themes:IconPaths.Pin}"
                                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                   StrokeThickness="1.7" Width="14" Height="14" Stretch="Uniform"/>
+                        </Button>
+                        <Button x:Name="BtnSettings" Style="{StaticResource IconBtn}" Click="BtnSettings_Click">
+                            <Path Data="{x:Static themes:IconPaths.Settings}"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.6" Width="14" Height="14" Stretch="Uniform"/>
+                        </Button>
+                        <Button x:Name="BtnDonate" Style="{StaticResource IconBtn}" Click="BtnDonate_Click">
+                            <Path Data="{x:Static themes:IconPaths.Heart}"
+                                  Stroke="{DynamicResource DangerBrush}"
+                                  StrokeThickness="1.7" Width="13" Height="13" Stretch="Uniform"/>
                         </Button>
                         <Button x:Name="BtnCollapse" Style="{StaticResource IconBtn}" Click="BtnCollapse_Click">
                             <Path x:Name="IconCollapse" Data="{x:Static themes:IconPaths.ChevronUp}"
@@ -120,30 +116,21 @@
                         </Button>
                     </StackPanel>
 
-                    <!-- Opacity Popover -->
-                    <Popup x:Name="OpacityPopup"
-                           PlacementTarget="{Binding ElementName=BtnOpacity}"
+                    <!-- Donate Placeholder Popover -->
+                    <Popup x:Name="DonatePopup"
+                           PlacementTarget="{Binding ElementName=BtnDonate}"
                            Placement="Bottom"
                            StaysOpen="False"
-                           AllowsTransparency="True">
+                           AllowsTransparency="True"
+                           Focusable="False">
                         <Border Background="{DynamicResource CardElevatedBrush}"
-                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderBrush="{DynamicResource AccentBrush}"
                                 BorderThickness="1"
                                 CornerRadius="8"
-                                Padding="10,8"
+                                Padding="12,8"
                                 Margin="0,4,0,0">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock x:Name="OpacityTitle" Text="透明度" FontSize="11.5"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <Slider x:Name="OpacitySlider"
-                                        Width="110" Minimum="0.35" Maximum="0.98" SmallChange="0.05" LargeChange="0.1"
-                                        ValueChanged="OpacitySlider_ValueChanged"
-                                        VerticalAlignment="Center"/>
-                                <TextBlock x:Name="OpacityPctText" Text="88%" FontSize="11.5"
-                                           Margin="8,0,0,0" Width="34" TextAlignment="Right"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
+                            <TextBlock x:Name="DonatePopupText" Text="该功能开发中，敬请期待" FontSize="12"
+                                       FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                         </Border>
                     </Popup>
                 </Grid>
@@ -336,20 +323,43 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Grid.Column="0" Text="{Binding DirectionText}" FontSize="11.5" FontWeight="SemiBold"
                                                        Foreground="{DynamicResource AccentBrush}" Width="82" VerticalAlignment="Center"/>
                                             <TextBlock Grid.Column="1" Text="{Binding DistanceText}" FontSize="11.5"
                                                        Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Right" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                            <TextBlock Grid.Column="2" Text="{Binding NameText}" FontSize="11.5" FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-                                            <Button Grid.Column="3" Style="{StaticResource IconBtn}" Width="22" Height="22"
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Center" Background="Transparent"
+                                                        MouseEnter="TrackedHitName_MouseEnter" MouseLeave="EntityName_MouseLeave">
+                                                <TextBlock Text="{Binding NameText}" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                <TextBlock Text="{Binding NoteText}" FontSize="10"
+                                                           Foreground="{DynamicResource AccentBrush}">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasNote}" Value="False">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </StackPanel>
+                                            <Button Grid.Column="3" Style="{StaticResource IconBtn}" Width="20" Height="20"
+                                                    Tag="{Binding WikiTitle}" Click="BtnOpenWiki_Click">
+                                                <Path Data="{x:Static themes:IconPaths.ExternalLink}"
+                                                      Stroke="{DynamicResource InfoBrush}"
+                                                      StrokeThickness="1.5" Width="10" Height="10" Stretch="Uniform"/>
+                                            </Button>
+                                            <Button Grid.Column="4" Style="{StaticResource IconBtn}" Width="22" Height="22"
                                                     Tag="{Binding LocText}" Click="BtnCopyHitLoc_Click" ToolTip="{Binding CopyTooltip}">
                                                 <Path Data="{x:Static themes:IconPaths.Copy}"
                                                       Stroke="{DynamicResource TextSecondaryBrush}"
                                                       StrokeThickness="1.4" Width="11" Height="11" Stretch="Uniform"/>
                                             </Button>
-                                            <Button Grid.Column="4" Style="{StaticResource IconBtn}" Width="22" Height="22"
+                                            <Button Grid.Column="5" Style="{StaticResource IconBtn}" Width="22" Height="22"
                                                     Tag="{Binding UntrackKey}" Click="BtnUntrackHit_Click" ToolTip="{Binding UntrackTooltip}">
                                                 <Path Data="{x:Static themes:IconPaths.Close}"
                                                       Stroke="{DynamicResource TextSecondaryBrush}"
@@ -373,16 +383,39 @@
                                 <DataTemplate>
                                     <Border Background="{DynamicResource RowBgBrush}"
                                             BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                                            CornerRadius="5" Padding="6,2" Margin="0,2,4,0">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Display}" FontSize="11"
-                                                       Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
-                                            <Button Style="{StaticResource IconBtn}" Width="18" Height="18" Margin="4,0,0,0"
-                                                    Tag="{Binding EntryKey}" Click="BtnUntrackHit_Click" ToolTip="{Binding UntrackTooltip}">
-                                                <Path Data="{x:Static themes:IconPaths.Close}"
-                                                      Stroke="{DynamicResource TextMutedBrush}"
-                                                      StrokeThickness="1.5" Width="8" Height="8" Stretch="Uniform"/>
-                                            </Button>
+                                            CornerRadius="5" Padding="6,2" Margin="0,2,4,0"
+                                            ToolTip="{Binding NoteText}"
+                                            MouseEnter="MissingTracked_MouseEnter" MouseLeave="EntityName_MouseLeave">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Display}" FontSize="11"
+                                                           Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                                <Button Style="{StaticResource IconBtn}" Width="16" Height="16" Margin="3,0,0,0"
+                                                        Tag="{Binding WikiTitle}" Click="BtnOpenWiki_Click">
+                                                    <Path Data="{x:Static themes:IconPaths.ExternalLink}"
+                                                          Stroke="{DynamicResource InfoBrush}"
+                                                          StrokeThickness="1.5" Width="9" Height="9" Stretch="Uniform"/>
+                                                </Button>
+                                                <Button Style="{StaticResource IconBtn}" Width="18" Height="18" Margin="2,0,0,0"
+                                                        Tag="{Binding EntryKey}" Click="BtnUntrackHit_Click" ToolTip="{Binding UntrackTooltip}">
+                                                    <Path Data="{x:Static themes:IconPaths.Close}"
+                                                          Stroke="{DynamicResource TextMutedBrush}"
+                                                          StrokeThickness="1.5" Width="8" Height="8" Stretch="Uniform"/>
+                                                </Button>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding NoteText}" FontSize="9.5" MaxWidth="200"
+                                                       Foreground="{DynamicResource AccentBrush}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasNote}" Value="False">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                         </StackPanel>
                                     </Border>
                                 </DataTemplate>
@@ -393,6 +426,34 @@
 
                 <!-- 2D. Filter & Sort Toolbar -->
                 <StackPanel Grid.Row="2" Margin="0,0,0,6">
+                    <!-- Row 0: EPIC / Race / BiS Linkage Bar -->
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                        <Button x:Name="BtnGuideEpic" Style="{StaticResource ActionBtn}" Height="23" Padding="9,0" Margin="0,0,5,0"
+                                Click="BtnGuideEpic_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{x:Static themes:IconPaths.Sword}" Stroke="{DynamicResource AccentBrush}"
+                                      StrokeThickness="1.6" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                <TextBlock x:Name="LblBtnEpic" Text="EPIC" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnGuideRace" Style="{StaticResource ActionBtn}" Height="23" Padding="9,0" Margin="0,0,5,0"
+                                Click="BtnGuideRace_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{x:Static themes:IconPaths.Flag}" Stroke="{DynamicResource GoodBrush}"
+                                      StrokeThickness="1.6" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                <TextBlock x:Name="LblBtnRace" Text="种族" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnGuideBis" Style="{StaticResource ActionBtn}" Height="23" Padding="9,0"
+                                Click="BtnGuideBis_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{x:Static themes:IconPaths.Crown}" Stroke="{DynamicResource InfoBrush}"
+                                      StrokeThickness="1.6" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                <TextBlock x:Name="LblBtnBis" Text="BiS" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+
                     <!-- Row 1: Search + TrackAdd + NameMode + AdvFilter -->
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -601,6 +662,14 @@
                                                   VirtualizingPanel.CacheLengthUnit="Item"
                                                   GridViewColumnHeader.Click="GridViewColumnHeader_Click"
                                                   PreviewMouseLeftButtonUp="SpawnList_PreviewMouseLeftButtonUp">
+                            <ListView.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="EQL Wiki" Click="MenuRowOpenWiki_Click"/>
+                                    <MenuItem Header="Track / Untrack" Click="MenuRowToggleTrack_Click"/>
+                                    <MenuItem Header="Copy /loc" Click="MenuRowCopyLoc_Click"/>
+                                    <MenuItem Header="Copy Name" Click="MenuRowCopyName_Click"/>
+                                </ContextMenu>
+                            </ListView.ContextMenu>
                             <ListView.ItemContainerStyle>
                                 <Style TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
                                     <Setter Property="ToolTip" Value=""/>
@@ -660,14 +729,39 @@
                                     <GridViewColumn x:Name="ColName" Width="175" Header="名称">
                                         <GridViewColumn.CellTemplate>
                                             <DataTemplate>
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Ellipse Width="6" Height="6" Fill="{Binding KindDotBrush}"
-                                                             Margin="0,1,6,0" VerticalAlignment="Center"/>
-                                                    <TextBlock Text="{Binding DisplayLabel}" FontSize="12"
-                                                               FontWeight="{Binding NameWeight}"
-                                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                                               VerticalAlignment="Center"/>
-                                                </StackPanel>
+                                                <DockPanel VerticalAlignment="Center" Background="Transparent"
+                                                           MouseEnter="SpawnRowName_MouseEnter" MouseLeave="EntityName_MouseLeave">
+                                                    <Button DockPanel.Dock="Right" Style="{StaticResource IconBtn}"
+                                                            Width="18" Height="18" Padding="2" Margin="4,0,0,0"
+                                                            Tag="{Binding WikiTitle}" Click="BtnOpenWiki_Click">
+                                                        <Path Data="{x:Static themes:IconPaths.ExternalLink}"
+                                                              Stroke="{DynamicResource InfoBrush}"
+                                                              StrokeThickness="1.5" Width="9" Height="9" Stretch="Uniform"/>
+                                                    </Button>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <Ellipse Width="6" Height="6" Fill="{Binding KindDotBrush}"
+                                                                     Margin="0,1,6,0" VerticalAlignment="Center"/>
+                                                            <TextBlock Text="{Binding DisplayLabel}" FontSize="12"
+                                                                       FontWeight="{Binding NameWeight}"
+                                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                       VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding NoteText}" FontSize="10" Margin="12,1,0,0"
+                                                                   Foreground="{Binding NoteBrush}">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding HasNote}" Value="False">
+                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </DockPanel>
                                             </DataTemplate>
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>

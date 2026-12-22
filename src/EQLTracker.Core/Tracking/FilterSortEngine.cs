@@ -131,7 +131,8 @@ public static class FilterSortEngine
                 dir,
                 matchedEntry.Label,
                 matchedEntry.NormalizedKey,
-                matchedEntry.MatchMode));
+                matchedEntry.MatchMode,
+                matchedEntry.Annotations));
         }
 
         hits.Sort((a, b) =>

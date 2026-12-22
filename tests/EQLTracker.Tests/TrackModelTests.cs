@@ -201,4 +201,32 @@ public sealed class TrackModelTests
         Assert.Contains(TrackEntry.MakeKey("a_lion01", TrackMatchMode.Exact), keys);
         Assert.Contains(TrackEntry.MakeKey("lion", TrackMatchMode.Contains), keys);
     }
+
+    [Fact]
+    public void TrackSet_AnnotationsMergeAndRemoveBySourceWithoutDroppingManualOrOtherSources()
+    {
+        var tracked = new TrackSet();
+        var epicAnn = new TrackAnnotation("epic:BRD-25", TrackAnnotationKind.Epic, "EPIC·BRD", "White Dragon Scale", "Lord Nagafen", ["White Dragon Scale"]);
+        var bisAnn = new TrackAnnotation("bis:mob:lord nagafen", TrackAnnotationKind.BiS, "BiS", "Cloak of Flames", "Lord Nagafen", ["Cloak of Flames"]);
+
+        Assert.True(tracked.AddOrMergeAnnotation("Lord Nagafen", TrackMatchMode.Exact, epicAnn));
+        Assert.True(tracked.AddOrMergeAnnotation("Lord Nagafen", TrackMatchMode.Exact, bisAnn));
+        Assert.Equal(1, tracked.Count);
+
+        var entry = tracked.FindMatchedEntry("Lord Nagafen", "Lord_Nagafen00");
+        Assert.NotNull(entry);
+        Assert.Equal(2, entry.Annotations!.Count);
+        Assert.Contains("[EPIC·BRD] White Dragon Scale", entry.FormatNoteSummary());
+        Assert.Contains("[BiS] Cloak of Flames", entry.FormatNoteSummary());
+
+        string key = TrackEntry.MakeKey("Lord Nagafen", TrackMatchMode.Exact);
+        Assert.True(tracked.RemoveAnnotationSource(key, "bis:mob:lord nagafen"));
+        Assert.Equal(1, tracked.Count); // EPIC remains
+
+        // Adding manual track preserves EPIC annotation; clearing EPIC leaves Manual rule
+        Assert.True(tracked.AddEntry("Lord Nagafen", TrackMatchMode.Exact));
+        Assert.Equal(1, tracked.RemoveByAnnotationKind(TrackAnnotationKind.Epic));
+        Assert.Equal(1, tracked.Count);
+        Assert.Null(tracked.Entries[0].Annotations);
+    }
 }

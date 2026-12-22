@@ -19,6 +19,7 @@ public sealed class MiniMapCanvas : FrameworkElement
 
     private EqMapData? _mapData;
     private bool _isLightTheme;
+    private string _accentColorKey = "Default";
     private readonly List<(Brush Brush, StreamGeometry Geo)> _lineBuckets = [];
     private readonly List<Pen> _scaledPens = [];
     private double _cachedPenScale = double.NaN;
@@ -27,9 +28,10 @@ public sealed class MiniMapCanvas : FrameworkElement
     private bool _labelsDirty = true;
     private double _cachedLabelDpi = double.NaN;
     private double _cachedHitLabelDpi = double.NaN;
-    private readonly Dictionary<uint, (string Key, FormattedText Text)> _hitLabelCache = [];
+    private readonly Dictionary<string, (double FontSize, FormattedText Text)> _pillTextCache = new(StringComparer.Ordinal);
 
     private bool? _cachedPaletteIsLight;
+    private string? _cachedPaletteAccent;
     private Brush _labelBrush = Brushes.Gray;
     private Brush _mobBrush = Brushes.IndianRed;
     private Brush _playerBrush = Brushes.CornflowerBlue;
@@ -54,6 +56,10 @@ public sealed class MiniMapCanvas : FrameworkElement
     private bool _showLabels = true;
     private bool _showAllSpawns;
     private bool _autoCenter = true;
+    private string _labelMode = "smart";
+    private double _labelFontSize = 10.0;
+    private Point? _hoverPoint;
+    private uint? _hoveredSpawnId;
 
     private double _zoom = 1.0;
     private double _centerMapX;
@@ -75,6 +81,8 @@ public sealed class MiniMapCanvas : FrameworkElement
     private double _renderedHeading;
     private string _renderedNameMode = string.Empty;
     private bool _renderedShowAllSpawns;
+    private string _renderedLabelMode = string.Empty;
+    private double _renderedLabelFontSize = double.NaN;
     private (uint Id, int YQ, int XQ, int DistInt)[] _renderedHitFingerprint = [];
     private (uint Id, int YQ, int XQ)[] _renderedSpawnFingerprint = [];
 
@@ -109,14 +117,17 @@ public sealed class MiniMapCanvas : FrameworkElement
         RedrawDirtyLayers();
     }
 
-    public void SetMapData(EqMapData? data, bool isLightTheme)
+    public void SetMapData(EqMapData? data, bool isLightTheme, string accentColorKey = "Default")
     {
-        if (ReferenceEquals(_mapData, data) && _isLightTheme == isLightTheme)
+        if (ReferenceEquals(_mapData, data) && _isLightTheme == isLightTheme &&
+            string.Equals(_accentColorKey, accentColorKey, StringComparison.OrdinalIgnoreCase))
             return;
 
         bool zoneChanged = !string.Equals(_mapData?.ZoneFile, data?.ZoneFile, StringComparison.OrdinalIgnoreCase);
+        bool themeChanged = _isLightTheme != isLightTheme;
         _mapData = data;
         _isLightTheme = isLightTheme;
+        _accentColorKey = accentColorKey;
         if (zoneChanged)
         {
             if (_hasPlayer)
@@ -135,7 +146,8 @@ public sealed class MiniMapCanvas : FrameworkElement
                 _centerMapY = 0;
             }
         }
-        RebuildLineBuckets();
+        if (zoneChanged || themeChanged)
+            RebuildLineBuckets();
         _labelsDirty = true;
         _mapDirty = true;
         _overlayDirty = true;
@@ -146,7 +158,8 @@ public sealed class MiniMapCanvas : FrameworkElement
         bool hasPlayer, float playerY, float playerX, double heading,
         IReadOnlyList<SpawnRow> rows, IReadOnlyList<TrackedHit> hits,
         string nameMode, bool showLabels, bool showAllSpawns,
-        bool autoCenter, double zoom)
+        bool autoCenter, double zoom,
+        string labelMode = "smart", double labelFontSize = 10.0)
     {
         double clampedZoom = Math.Clamp(double.IsFinite(zoom) ? zoom : 1.0, 0.2, 20.0);
         double nextCenterX = _centerMapX;
@@ -181,6 +194,8 @@ public sealed class MiniMapCanvas : FrameworkElement
                                            Math.Abs(DirectionMath.HeadingDelta(_renderedHeading, heading)) >= 1.0)) ||
                             !string.Equals(_renderedNameMode, nameMode, StringComparison.Ordinal) ||
                             _renderedShowAllSpawns != showAllSpawns ||
+                            !string.Equals(_renderedLabelMode, labelMode, StringComparison.Ordinal) ||
+                            Math.Abs(_renderedLabelFontSize - labelFontSize) > 0.05 ||
                             hitsChanged ||
                             spawnsChanged;
 
@@ -197,6 +212,8 @@ public sealed class MiniMapCanvas : FrameworkElement
         _zoom = clampedZoom;
         _centerMapX = nextCenterX;
         _centerMapY = nextCenterY;
+        _labelMode = labelMode;
+        _labelFontSize = Math.Clamp(labelFontSize, 8.5, 12.0);
 
         if (!mapDirty && !overlayDirty)
             return;
@@ -309,7 +326,10 @@ public sealed class MiniMapCanvas : FrameworkElement
     {
         base.OnMouseMove(e);
         if (_dragStart is not Point start || e.LeftButton != MouseButtonState.Pressed)
+        {
+            UpdateHoverAt(e.GetPosition(this));
             return;
+        }
 
         Point cur = e.GetPosition(this);
         double dx = cur.X - start.X;
@@ -317,6 +337,8 @@ public sealed class MiniMapCanvas : FrameworkElement
         if (!_didDrag && Math.Abs(dx) + Math.Abs(dy) < 4)
             return;
 
+        _hoveredSpawnId = null;
+        _hoverPoint = null;
         _didDrag = true;
         Cursor = Cursors.SizeAll;
         if (_autoCenter)
@@ -331,6 +353,57 @@ public sealed class MiniMapCanvas : FrameworkElement
             _centerMapX = _dragStartCenterX - dx / s;
             _centerMapY = _dragStartCenterY - dy / s;
             _mapDirty = true;
+            _overlayDirty = true;
+            RedrawDirtyLayers();
+        }
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hoveredSpawnId is not null)
+        {
+            _hoveredSpawnId = null;
+            _hoverPoint = null;
+            _overlayDirty = true;
+            RedrawDirtyLayers();
+        }
+    }
+
+    private void UpdateHoverAt(Point pt)
+    {
+        uint? bestId = null;
+        double bestDistSq = 11.0 * 11.0;
+
+        foreach (var hit in _hits)
+        {
+            Point hp = MapToScreen(-hit.X, -hit.Y);
+            double dSq = (hp.X - pt.X) * (hp.X - pt.X) + (hp.Y - pt.Y) * (hp.Y - pt.Y);
+            if (dSq < bestDistSq)
+            {
+                bestDistSq = dSq;
+                bestId = hit.SpawnId;
+            }
+        }
+
+        if (bestId is null && _showAllSpawns)
+        {
+            foreach (var row in _rows)
+            {
+                Point rp = MapToScreen(-row.X, -row.Y);
+                double dSq = (rp.X - pt.X) * (rp.X - pt.X) + (rp.Y - pt.Y) * (rp.Y - pt.Y);
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    bestId = row.SpawnId;
+                }
+            }
+        }
+
+        if (bestId != _hoveredSpawnId)
+        {
+            _hoveredSpawnId = bestId;
+            _hoverPoint = bestId is not null ? pt : null;
             _overlayDirty = true;
             RedrawDirtyLayers();
         }
@@ -430,6 +503,8 @@ public sealed class MiniMapCanvas : FrameworkElement
             _renderedHeading = _playerHeading;
             _renderedNameMode = _nameMode;
             _renderedShowAllSpawns = _showAllSpawns;
+            _renderedLabelMode = _labelMode;
+            _renderedLabelFontSize = _labelFontSize;
             CaptureFingerprints();
         }
     }
@@ -533,12 +608,17 @@ public sealed class MiniMapCanvas : FrameworkElement
 
         if (_hits.Count > 0)
         {
-            if (Math.Abs(dpi - _cachedHitLabelDpi) > 1e-3 || _hitLabelCache.Count > 64)
+            if (Math.Abs(dpi - _cachedHitLabelDpi) > 1e-3 || _pillTextCache.Count > 256)
             {
-                _hitLabelCache.Clear();
+                _pillTextCache.Clear();
                 _cachedHitLabelDpi = dpi;
             }
 
+            double effectiveFont = _labelMode == "compact_all"
+                ? Math.Max(8.5, _labelFontSize - 1.5)
+                : _labelFontSize;
+
+            var markers = new List<MiniMapHitMarker>(_hits.Count);
             for (int i = 0; i < _hits.Count; i++)
             {
                 var hit = _hits[i];
@@ -546,40 +626,121 @@ public sealed class MiniMapCanvas : FrameworkElement
                 if (i == 0 && _hasPlayer)
                     dc.DrawLine(_leaderPen, playerPt, pt);
 
-                dc.DrawEllipse(_haloBrush, _ringPen, pt, i == 0 ? 8 : 6.5, i == 0 ? 8 : 6.5);
-                dc.DrawEllipse(i == 0 ? _accentBrush : _dangerBrush, null, pt, 3.8, 3.8);
+                bool isAnnotated = hit.Annotations is { Count: > 0 } anns && anns.Any(a => a.Kind != TrackAnnotationKind.Manual);
+                dc.DrawEllipse(_haloBrush, _ringPen, pt, i == 0 ? 8 : (isAnnotated ? 7 : 5.5), i == 0 ? 8 : (isAnnotated ? 7 : 5.5));
+                dc.DrawEllipse(i == 0 ? _accentBrush : _dangerBrush, null, pt, i == 0 ? 4.0 : 3.5, i == 0 ? 4.0 : 3.5);
 
                 string name = hit.Label(_nameMode);
-                string key = $"{name} · {hit.Distance:F0}";
-                if (!_hitLabelCache.TryGetValue(hit.SpawnId, out var cached) ||
-                    !string.Equals(cached.Key, key, StringComparison.Ordinal))
-                {
-                    var created = new FormattedText(key, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, BoldFace, 10.5, _textBrush, dpi);
-                    cached = (key, created);
-                    _hitLabelCache[hit.SpawnId] = cached;
-                }
+                markers.Add(new MiniMapHitMarker(
+                    hit.SpawnId,
+                    pt.X,
+                    pt.Y,
+                    name,
+                    NameMatcher.FoldName(name),
+                    hit.Distance,
+                    i == 0,
+                    i == 0 ? 0 : (isAnnotated ? 1 : 2),
+                    0,
+                    0));
+            }
 
-                var ft = cached.Text;
-                double px = Math.Clamp(pt.X + 8, 2, Math.Max(2, ActualWidth - ft.Width - 10));
-                double py = Math.Clamp(pt.Y - 8, 2, Math.Max(2, ActualHeight - ft.Height - 6));
-                dc.DrawRoundedRectangle(_pillBgBrush, _ringPen, new Rect(px, py, ft.Width + 8, ft.Height + 2), 3, 3);
-                dc.DrawText(ft, new Point(px + 4, py + 1));
+            var layout = MiniMapLabelLayout.Compute(
+                markers,
+                ActualWidth,
+                ActualHeight,
+                _labelMode,
+                (label, count, dist) =>
+                {
+                    string pillText = count > 1 ? $"{label} ×{count} · {dist:F0}" : $"{label} · {dist:F0}";
+                    var ft = GetOrCreatePillText(pillText, effectiveFont, dpi);
+                    return (pillText, ft.Width, ft.Height);
+                });
+
+            foreach (var placed in layout.PlacedLabels)
+            {
+                var ft = GetOrCreatePillText(placed.PillText, effectiveFont, dpi);
+                var r = new Rect(placed.PillRect.X, placed.PillRect.Y, placed.PillRect.Width, placed.PillRect.Height);
+                dc.DrawRoundedRectangle(_pillBgBrush, _ringPen, r, 3, 3);
+                dc.DrawText(ft, new Point(r.X + 4, r.Y + 1));
             }
         }
-        else if (_hitLabelCache.Count > 0)
+        else if (_pillTextCache.Count > 0)
         {
-            _hitLabelCache.Clear();
+            _pillTextCache.Clear();
         }
+
+        if (_hoveredSpawnId is uint hoveredId)
+            DrawHoverPeek(dc, hoveredId, dpi);
+    }
+
+    private FormattedText GetOrCreatePillText(string text, double fontSize, double dpi)
+    {
+        if (_pillTextCache.TryGetValue(text, out var cached) && Math.Abs(cached.FontSize - fontSize) < 0.05)
+            return cached.Text;
+        var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, BoldFace, fontSize, _textBrush, dpi);
+        _pillTextCache[text] = (fontSize, ft);
+        return ft;
+    }
+
+    private void DrawHoverPeek(DrawingContext dc, uint hoveredId, double dpi)
+    {
+        var hit = _hits.FirstOrDefault(h => h.SpawnId == hoveredId);
+        string title;
+        string? sub = null;
+        Point anchor;
+
+        if (hit is not null)
+        {
+            anchor = MapToScreen(-hit.X, -hit.Y);
+            string lv = hit.Level > 0 ? $"Lv{hit.Level} " : string.Empty;
+            title = $"{lv}{hit.Label(_nameMode)} · {hit.Distance:F0}";
+            if (hit.Annotations is { Count: > 0 })
+            {
+                var dummyEntry = new TrackEntry(hit.MatchedLabel, hit.MatchedMode, hit.Annotations);
+                string note = dummyEntry.FormatNoteSummary(2);
+                if (!string.IsNullOrEmpty(note)) sub = note;
+            }
+        }
+        else
+        {
+            var row = _rows.FirstOrDefault(r => r.SpawnId == hoveredId);
+            if (row is null) return;
+            anchor = MapToScreen(-row.X, -row.Y);
+            string lv = row.Level > 0 ? $"Lv{row.Level} " : string.Empty;
+            title = $"{lv}{row.Label(_nameMode)} · {row.Distance:F0}";
+        }
+
+        var ftTitle = new FormattedText(title, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, BoldFace, 10.5, _textBrush, dpi);
+        FormattedText? ftSub = string.IsNullOrEmpty(sub)
+            ? null
+            : new FormattedText(sub, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, LabelFace, 9.5, _accentBrush, dpi)
+            {
+                MaxTextWidth = 220,
+                MaxLineCount = 2,
+                Trimming = TextTrimming.CharacterEllipsis,
+            };
+
+        double boxW = Math.Max(ftTitle.Width, ftSub?.Width ?? 0) + 12;
+        double boxH = ftTitle.Height + (ftSub is not null ? ftSub.Height + 3 : 0) + 6;
+        double px = Math.Clamp(anchor.X + 10, 2, Math.Max(2, ActualWidth - boxW - 2));
+        double py = Math.Clamp(anchor.Y - boxH - 6, 2, Math.Max(2, ActualHeight - boxH - 2));
+
+        dc.DrawRoundedRectangle(_pillBgBrush, _ringPen, new Rect(px, py, boxW, boxH), 4, 4);
+        dc.DrawText(ftTitle, new Point(px + 6, py + 3));
+        if (ftSub is not null)
+            dc.DrawText(ftSub, new Point(px + 6, py + 4 + ftTitle.Height));
     }
 
     private void EnsurePaletteResources()
     {
-        if (_cachedPaletteIsLight == _isLightTheme)
+        if (_cachedPaletteIsLight == _isLightTheme &&
+            string.Equals(_cachedPaletteAccent, _accentColorKey, StringComparison.OrdinalIgnoreCase))
             return;
 
         _cachedPaletteIsLight = _isLightTheme;
+        _cachedPaletteAccent = _accentColorKey;
         _labelsDirty = true;
-        _hitLabelCache.Clear();
+        _pillTextCache.Clear();
 
         var lbl = new SolidColorBrush(_isLightTheme
             ? Color.FromArgb(185, 30, 41, 59)
