@@ -21,6 +21,7 @@ public sealed class TrayIconManager : IDisposable
     private readonly WinForms.ToolStripMenuItem _relocateItem;
     private readonly WinForms.ToolStripMenuItem _resetPosItem;
     private readonly WinForms.ToolStripMenuItem _exitItem;
+    private bool _disposed;
 
     public TrayIconManager(
         string initialLanguage,
@@ -31,26 +32,36 @@ public sealed class TrayIconManager : IDisposable
         Action onResetPosition,
         Action onExit)
     {
-        _icon = LoadAppIcon() ?? CreateRadarIcon();
-        _showItem = new WinForms.ToolStripMenuItem(string.Empty, null, (_, _) => onToggleShow());
-        _miniMapItem = new WinForms.ToolStripMenuItem(string.Empty, null, (_, _) => onToggleMiniMap());
-        _themeItem = new WinForms.ToolStripMenuItem(string.Empty, null, (_, _) => onToggleTheme());
-        _relocateItem = new WinForms.ToolStripMenuItem(string.Empty, null, (_, _) => onRelocate());
-        _resetPosItem = new WinForms.ToolStripMenuItem(string.Empty, null, (_, _) => onResetPosition());
-        _exitItem = new WinForms.ToolStripMenuItem(string.Empty, null, (_, _) => onExit());
-        UpdateLanguage(initialLanguage);
-
-        _menu = new WinForms.ContextMenuStrip();
-        _menu.Items.AddRange([_showItem, _miniMapItem, _themeItem, new WinForms.ToolStripSeparator(), _relocateItem, _resetPosItem, new WinForms.ToolStripSeparator(), _exitItem]);
-
-        _notifyIcon = new WinForms.NotifyIcon
+        try
         {
-            Icon = _icon,
-            Text = "EQL Tracker",
-            Visible = true,
-            ContextMenuStrip = _menu,
-        };
-        _notifyIcon.DoubleClick += (_, _) => onToggleShow();
+            _icon = LoadAppIcon() ?? CreateRadarIcon();
+            _showItem = new WinForms.ToolStripMenuItem(string.Empty, null, (_, _) => onToggleShow());
+            _miniMapItem = new WinForms.ToolStripMenuItem(string.Empty, null, (_, _) => onToggleMiniMap());
+            _themeItem = new WinForms.ToolStripMenuItem(string.Empty, null, (_, _) => onToggleTheme());
+            _relocateItem = new WinForms.ToolStripMenuItem(string.Empty, null, (_, _) => onRelocate());
+            _resetPosItem = new WinForms.ToolStripMenuItem(string.Empty, null, (_, _) => onResetPosition());
+            _exitItem = new WinForms.ToolStripMenuItem(string.Empty, null, (_, _) => onExit());
+            UpdateLanguage(initialLanguage);
+
+            _menu = new WinForms.ContextMenuStrip();
+            _menu.Items.AddRange([_showItem, _miniMapItem, _themeItem, new WinForms.ToolStripSeparator(), _relocateItem, _resetPosItem, new WinForms.ToolStripSeparator(), _exitItem]);
+
+            _notifyIcon = new WinForms.NotifyIcon
+            {
+                Icon = _icon,
+                Text = "EQL Tracker",
+                Visible = true,
+                ContextMenuStrip = _menu,
+            };
+            _notifyIcon.DoubleClick += (_, _) => onToggleShow();
+        }
+        catch
+        {
+            _notifyIcon?.Dispose();
+            _menu?.Dispose();
+            _icon?.Dispose();
+            throw;
+        }
     }
 
     public void UpdateLanguage(string lang)
@@ -118,6 +129,8 @@ public sealed class TrayIconManager : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _menu.Dispose();

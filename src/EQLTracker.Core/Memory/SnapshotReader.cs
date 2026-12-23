@@ -40,7 +40,7 @@ public sealed record RawActor(
     float X,
     float Z,
     float Heading,
-    int HpPercent,
+    int? HpPercent,
     uint OwnerId,
     byte Marker);
 
@@ -123,12 +123,11 @@ public static class SnapshotReader
             while (queue.Count > 0)
             {
                 ulong addr = queue.Dequeue();
-                if (addr == 0 || !seen.Add(addr))
+                if (addr == 0 || !MemoryOffsets.IsValidUserPointer(addr) || seen.Contains(addr))
                     continue;
-                if (seen.Count > MemoryOffsets.MaxSpawnWalk)
+                if (seen.Count >= MemoryOffsets.MaxSpawnWalk)
                     break;
-                if (!MemoryOffsets.IsValidUserPointer(addr))
-                    continue;
+                seen.Add(addr);
 
                 totalVisited++;
                 if (!mem.TryRead(addr, spawnSpan))
@@ -163,7 +162,7 @@ public static class SnapshotReader
                     string displayName = ReadCString(spawnSpan.Slice(MemoryOffsets.SpawnDisplay, MemoryOffsets.DisplayNameLimit));
                     uint spawnId = BinaryPrimitives.ReadUInt32LittleEndian(spawnSpan.Slice(MemoryOffsets.SpawnId, 4));
                     int level = InBounds(offsets.SpawnLevel, 1, readSize) ? spawnSpan[offsets.SpawnLevel!.Value] : 0;
-                    int hp = hasHpOffset ? BinaryPrimitives.ReadInt32LittleEndian(spawnSpan.Slice(offsets.SpawnHp!.Value, 4)) : 100;
+                    int hp = hasHpOffset ? BinaryPrimitives.ReadInt32LittleEndian(spawnSpan.Slice(offsets.SpawnHp!.Value, 4)) : 0;
                     uint rawPet = InBounds(offsets.SpawnPet, 4, readSize) ? BinaryPrimitives.ReadUInt32LittleEndian(spawnSpan.Slice(offsets.SpawnPet!.Value, 4)) : 0;
                     uint petId = rawPet == PetNone ? 0 : rawPet;
                     playerInstance = InBounds(offsets.SpawnInstance, 2, readSize) ? BinaryPrimitives.ReadUInt16LittleEndian(spawnSpan.Slice(offsets.SpawnInstance!.Value, 2)) : 0;
@@ -216,10 +215,10 @@ public static class SnapshotReader
                         else if (!IsCorpse(marker, internalName))
                         {
                             uint spawnId = BinaryPrimitives.ReadUInt32LittleEndian(spawnSpan.Slice(MemoryOffsets.SpawnId, 4));
-                            int hp = hasHpOffset ? BinaryPrimitives.ReadInt32LittleEndian(spawnSpan.Slice(offsets.SpawnHp!.Value, 4)) : 100;
+                            int? hp = hasHpOffset ? BinaryPrimitives.ReadInt32LittleEndian(spawnSpan.Slice(offsets.SpawnHp!.Value, 4)) : null;
                             uint ownerId = InBounds(offsets.SpawnOwner, 4, readSize) ? BinaryPrimitives.ReadUInt32LittleEndian(spawnSpan.Slice(offsets.SpawnOwner!.Value, 4)) : 0;
 
-                            if (ClassifySpawn(self!.PetId, spawnId, marker, ownerId, hp, hasHpOffset, internalName, displayName) is { } kind)
+                            if (ClassifySpawn(self!.PetId, spawnId, marker, ownerId, hp ?? 0, hasHpOffset, internalName, displayName) is { } kind)
                             {
                                 int level = InBounds(offsets.SpawnLevel, 1, readSize) ? spawnSpan[offsets.SpawnLevel!.Value] : 0;
                                 float safeHeading = float.IsFinite(heading) ? heading : 0f;
@@ -242,8 +241,8 @@ public static class SnapshotReader
                     }
                 }
 
-                if (prev != 0 && !seen.Contains(prev)) queue.Enqueue(prev);
-                if (next != 0 && !seen.Contains(next)) queue.Enqueue(next);
+                if (prev != 0 && !seen.Contains(prev) && MemoryOffsets.IsValidUserPointer(prev)) queue.Enqueue(prev);
+                if (next != 0 && !seen.Contains(next) && MemoryOffsets.IsValidUserPointer(next)) queue.Enqueue(next);
             }
         }
         finally
@@ -283,8 +282,14 @@ public static class SnapshotReader
     private static bool InBounds(int? offset, int width, int bufferLen) =>
         offset is int v && v >= 0 && v <= bufferLen - width;
 
-    private static bool IsCorpse(byte marker, string internalName) =>
-        marker == 2 || internalName.Contains("corpse", StringComparison.OrdinalIgnoreCase);
+    private static bool IsCorpse(byte marker, string internalName)
+    {
+        if (marker == 2) return true;
+        if (string.IsNullOrEmpty(internalName)) return false;
+        string trimmed = internalName.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+        return trimmed.EndsWith("'s_corpse", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.EndsWith("_corpse", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static SpawnKind? ClassifySpawn(
         uint selfPetId, uint spawnId, byte marker, uint ownerId, int hp, bool hasHpOffset, string internalName, string displayName)
@@ -374,9 +379,21 @@ public static class SnapshotReader
     private static string ReadCStringFromMemory(IMemorySource mem, ulong address, int maxLen)
     {
         Span<byte> buf = maxLen <= 256 ? stackalloc byte[maxLen] : new byte[maxLen];
-        if (!mem.TryRead(address, buf))
-            return string.Empty;
-        return ReadCString(buf);
+        if (mem.TryRead(address, buf))
+            return ReadCString(buf);
+
+        // Fallback when string sits near an unmapped page boundary
+        int pageRemaining = (int)(0x1000UL - (address & 0xFFFUL));
+        int readLen = Math.Min(maxLen, pageRemaining);
+        if (readLen > 0 && readLen < maxLen && mem.TryRead(address, buf[..readLen]))
+            return ReadCString(buf[..readLen]);
+
+        for (int len = Math.Min(readLen, 32); len >= 4; len /= 2)
+        {
+            if (mem.TryRead(address, buf[..len]))
+                return ReadCString(buf[..len]);
+        }
+        return string.Empty;
     }
 
     private static string ReadCString(ReadOnlySpan<byte> span)

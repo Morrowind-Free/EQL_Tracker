@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
+using EQLTracker.App.UI.Controls;
 using EQLTracker.Core.Localization;
 using EQLTracker.Core.Memory;
 using EQLTracker.Core.Tracking;
@@ -196,6 +197,7 @@ public sealed class TrackedHitVm : ObservableItem
     public TrackedHitVm(uint spawnId) => SpawnId = spawnId;
 
     public IReadOnlyList<TrackAnnotation>? ActiveAnnotations { get; private set; }
+    public LiveSpawnContext? LiveContext { get; private set; }
     public string UntrackKey { get => _untrackKey; private set => SetField(ref _untrackKey, value); }
     public string DirectionText { get => _directionText; private set => SetField(ref _directionText, value); }
     public string DistanceText { get => _distanceText; private set => SetField(ref _distanceText, value); }
@@ -237,6 +239,31 @@ public sealed class TrackedHitVm : ObservableItem
         }
 
         string rawName = hit.Label(nameMode);
+        string dirPhrase = $"{hit.Direction.ArrowGlyph} {Strings.DirectionPhrase(hit.Direction, lang)}";
+        int yc = (int)Math.Round(hit.Y * 100.0);
+        int xc = (int)Math.Round(hit.X * 100.0);
+        int zc = (int)Math.Round(hit.Z * 100.0);
+        bool locChanged = init || yc != _lastYCentis || xc != _lastXCentis || zc != _lastZCentis;
+        if (init || locChanged || hit.Level != _lastLevel ||
+            !string.Equals(rawName, _lastRawLabel, StringComparison.Ordinal) ||
+            LiveContext is null ||
+            LiveContext.SpawnId != hit.SpawnId ||
+            !string.Equals(LiveContext.DirectionText, dirPhrase, StringComparison.Ordinal) ||
+            Math.Abs(LiveContext.Distance - hit.Distance) >= 0.5)
+        {
+            LiveContext = new LiveSpawnContext(
+                hit.DisplayName,
+                hit.InternalName,
+                hit.Kind,
+                hit.SpawnId,
+                hit.Level,
+                null,
+                hit.Y,
+                hit.X,
+                hit.Z,
+                hit.Distance,
+                dirPhrase);
+        }
         if (init || hit.Level != _lastLevel || !string.Equals(rawName, _lastRawLabel, StringComparison.Ordinal))
         {
             _lastLevel = hit.Level;
@@ -244,10 +271,7 @@ public sealed class TrackedHitVm : ObservableItem
             NameText = hit.Level > 0 ? $"Lv{hit.Level} {rawName}" : rawName;
         }
 
-        int yc = (int)Math.Round(hit.Y * 100.0);
-        int xc = (int)Math.Round(hit.X * 100.0);
-        int zc = (int)Math.Round(hit.Z * 100.0);
-        if (init || yc != _lastYCentis || xc != _lastXCentis || zc != _lastZCentis)
+        if (locChanged)
         {
             _lastYCentis = yc;
             _lastXCentis = xc;
@@ -286,16 +310,23 @@ public sealed class MissingTrackedVm : ObservableItem
 
     public MissingTrackedVm(string entryKey) => EntryKey = entryKey;
 
+    public IReadOnlyList<TrackAnnotation>? ActiveAnnotations { get; private set; }
     public string Display { get => _display; private set => SetField(ref _display, value); }
     public string UntrackTooltip { get => _untrackTooltip; private set => SetField(ref _untrackTooltip, value); }
     public string NoteText { get => _noteText; private set => SetField(ref _noteText, value); }
     public bool HasNote { get => _hasNote; private set => SetField(ref _hasNote, value); }
     public string WikiTitle { get => _wikiTitle; private set => SetField(ref _wikiTitle, value); }
 
-    public void UpdateFrom(string display, string untrackTooltip, string noteText = "", string wikiTitle = "")
+    public void UpdateFrom(
+        string display,
+        string untrackTooltip,
+        string noteText = "",
+        string wikiTitle = "",
+        IReadOnlyList<TrackAnnotation>? activeAnnotations = null)
     {
         Display = display;
         UntrackTooltip = untrackTooltip;
+        ActiveAnnotations = activeAnnotations;
         string safeNote = noteText ?? string.Empty;
         if (!string.Equals(_noteText, safeNote, StringComparison.Ordinal))
         {

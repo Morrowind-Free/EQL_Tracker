@@ -31,7 +31,10 @@ public sealed record EqMapData(
 /// </summary>
 public sealed class EqMapLoader
 {
-    private readonly ConcurrentDictionary<string, EqMapData> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxCachedMaps = 32;
+    private readonly object _cacheLock = new();
+    private readonly Dictionary<string, LinkedListNode<(string Key, EqMapData Data)>> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LinkedList<(string Key, EqMapData Data)> _lru = new();
 
     public static IReadOnlyList<string> DiscoverPacks(string? gameDir)
     {
@@ -77,13 +80,22 @@ public sealed class EqMapLoader
             return new EqMapData(cleanPrimary, chosenPack, [], [], -500, 500, -500, 500);
 
         string cacheKey = $"{gameDir}|{chosenPack}|{cleanPrimary}|{cleanFallback}";
-        if (_cache.TryGetValue(cacheKey, out var cached))
-            return cached;
+        lock (_cacheLock)
+        {
+            if (_cache.TryGetValue(cacheKey, out var node))
+            {
+                _lru.Remove(node);
+                _lru.AddFirst(node);
+                return node.Value.Data;
+            }
+        }
 
-        string mapsRoot = Path.Combine(gameDir, "maps");
+        string mapsRoot = Path.GetFullPath(Path.Combine(gameDir, "maps"));
         string packDir = string.Equals(chosenPack, "Default", StringComparison.OrdinalIgnoreCase)
             ? mapsRoot
-            : Path.Combine(mapsRoot, chosenPack);
+            : Path.GetFullPath(Path.Combine(mapsRoot, chosenPack));
+        if (!IsPathUnderRoot(packDir, mapsRoot))
+            packDir = mapsRoot;
 
         string[] suffixes = ["", "_1", "_2", "_3"];
         string? resolvedZone = FindFirstMatchingZone(packDir, candidates, suffixes);
@@ -141,7 +153,28 @@ public sealed class EqMapLoader
 
         string effectiveZone = resolvedZone ?? (cleanPrimary.Length > 0 ? cleanPrimary : cleanFallback);
         var result = new EqMapData(effectiveZone, chosenPack, lines, labels, minX, maxX, minY, maxY);
-        _cache[cacheKey] = result;
+        if (!result.IsEmpty)
+        {
+            lock (_cacheLock)
+            {
+                if (_cache.TryGetValue(cacheKey, out var existing))
+                {
+                    _lru.Remove(existing);
+                    existing.Value = (cacheKey, result);
+                    _lru.AddFirst(existing);
+                }
+                else
+                {
+                    var node = _lru.AddFirst((cacheKey, result));
+                    _cache[cacheKey] = node;
+                    while (_lru.Count > MaxCachedMaps && _lru.Last is { } oldest)
+                    {
+                        _lru.RemoveLast();
+                        _cache.Remove(oldest.Value.Key);
+                    }
+                }
+            }
+        }
         return result;
     }
 
@@ -187,12 +220,19 @@ public sealed class EqMapLoader
         }
     }
 
+    private static readonly char[] InvalidNameChars = Path.GetInvalidFileNameChars();
+
     private static string SanitizeZoneToken(string? zoneFile)
     {
         if (string.IsNullOrWhiteSpace(zoneFile)) return string.Empty;
         string clean = zoneFile.Trim().ToLowerInvariant();
-        if (clean.IndexOfAny(['\\', '/', ':']) >= 0 || clean.Contains("..", StringComparison.Ordinal))
+        if (clean == "." ||
+            clean.IndexOfAny(['\\', '/', ':']) >= 0 ||
+            clean.IndexOfAny(InvalidNameChars) >= 0 ||
+            clean.Contains("..", StringComparison.Ordinal))
+        {
             return string.Empty;
+        }
         return clean;
     }
 
@@ -258,13 +298,23 @@ public sealed class EqMapLoader
     {
         if (string.IsNullOrWhiteSpace(packName)) return "Default";
         string trimmed = packName.Trim();
-        if (Path.IsPathRooted(trimmed) ||
+        if (trimmed == "." ||
+            Path.IsPathRooted(trimmed) ||
             trimmed.IndexOfAny(['\\', '/', ':']) >= 0 ||
+            trimmed.IndexOfAny(InvalidNameChars) >= 0 ||
             trimmed.Contains("..", StringComparison.Ordinal))
         {
             return "Default";
         }
         return trimmed;
+    }
+
+    private static bool IsPathUnderRoot(string candidatePath, string rootPath)
+    {
+        string normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootPath));
+        string normalizedCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidatePath));
+        return string.Equals(normalizedCandidate, normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
+               normalizedCandidate.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool HasAnyZoneFile(string dir, string cleanZone, string[] suffixes)

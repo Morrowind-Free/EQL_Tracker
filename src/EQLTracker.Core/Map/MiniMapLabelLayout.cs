@@ -266,8 +266,12 @@ public static class MiniMapLabelLayout
 
     private static MapRect ClampRect(double x, double y, double w, double h, double canvasW, double canvasH)
     {
-        double cx = Math.Clamp(x, 2.0, Math.Max(2.0, canvasW - w - 2.0));
-        double cy = Math.Clamp(y, 2.0, Math.Max(2.0, canvasH - h - 2.0));
-        return new MapRect(cx, cy, w, h);
+        double safeW = double.IsFinite(w) && w >= 0 ? w : 0.0;
+        double safeH = double.IsFinite(h) && h >= 0 ? h : 0.0;
+        double safeX = double.IsFinite(x) ? x : 2.0;
+        double safeY = double.IsFinite(y) ? y : 2.0;
+        double cx = Math.Clamp(safeX, 2.0, Math.Max(2.0, canvasW - safeW - 2.0));
+        double cy = Math.Clamp(safeY, 2.0, Math.Max(2.0, canvasH - safeH - 2.0));
+        return new MapRect(cx, cy, safeW, safeH);
     }
 }

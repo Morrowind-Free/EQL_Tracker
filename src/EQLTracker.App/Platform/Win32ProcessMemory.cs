@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using EQLTracker.Core.Memory;
+using Microsoft.Win32.SafeHandles;
 
 namespace EQLTracker.App.Platform;
 
@@ -23,16 +24,17 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
     private const uint ProcessQueryInformation = 0x0400;
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint ListModulesAll = 0x03;
+    private const uint WaitTimeout = 0x00000102;
 
-    private IntPtr _handle;
-    private bool _disposed;
+    private SafeProcessHandle? _handle;
+    private int _disposed;
 
     public int Pid { get; }
     public ulong ModuleBase { get; }
     public string ExePath { get; }
     public IntPtr MainWindowHandle { get; }
 
-    private Win32ProcessMemory(IntPtr handle, int pid, ulong moduleBase, string exePath, IntPtr mainHwnd)
+    private Win32ProcessMemory(SafeProcessHandle handle, int pid, ulong moduleBase, string exePath, IntPtr mainHwnd)
     {
         _handle = handle;
         Pid = pid;
@@ -48,21 +50,14 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
         var result = new List<GameProcessInfo>();
         foreach (int pid in GetAllPids())
         {
-            IntPtr hProc = OpenProcess(ProcessQueryLimitedInformation, false, pid);
-            if (hProc == IntPtr.Zero) continue;
-            try
+            using SafeProcessHandle hProc = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+            if (hProc.IsInvalid) continue;
+            string path = QueryImagePath(hProc);
+            if (path.EndsWith("\\eqgame.exe", StringComparison.OrdinalIgnoreCase))
             {
-                string path = QueryImagePath(hProc);
-                if (path.EndsWith("\\eqgame.exe", StringComparison.OrdinalIgnoreCase))
-                {
-                    IntPtr hwnd = FindMainWindowForPid(pid);
-                    string title = hwnd != IntPtr.Zero ? GetWindowTitle(hwnd) : "eqgame.exe";
-                    result.Add(new GameProcessInfo(pid, path, hwnd, title));
-                }
-            }
-            finally
-            {
-                CloseHandle(hProc);
+                IntPtr hwnd = FindMainWindowForPid(pid);
+                string title = hwnd != IntPtr.Zero ? GetWindowTitle(hwnd) : "eqgame.exe";
+                result.Add(new GameProcessInfo(pid, path, hwnd, title));
             }
         }
         return result;
@@ -70,10 +65,11 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
 
     public static Win32ProcessMemory Open(GameProcessInfo info)
     {
-        IntPtr handle = OpenProcess(ProcessVmRead | ProcessQueryInformation, false, info.Pid);
-        if (handle == IntPtr.Zero)
+        SafeProcessHandle handle = OpenProcess(ProcessVmRead | ProcessQueryInformation, false, info.Pid);
+        if (handle.IsInvalid)
         {
             int err = Marshal.GetLastWin32Error();
+            handle.Dispose();
             if (err == 5)
                 throw new AccessDeniedException("Access denied opening eqgame.exe (requires Administrator elevation).");
             throw new Win32Exception(err, $"Failed to open eqgame.exe (Win32 error {err}).");
@@ -86,41 +82,52 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
         }
         catch
         {
-            CloseHandle(handle);
+            handle.Dispose();
             throw;
         }
     }
 
     public bool IsProcessAlive()
     {
-        if (_disposed || _handle == IntPtr.Zero) return false;
-        return GetExitCodeProcess(_handle, out uint code) && code == 259; // STILL_ACTIVE
+        var h = Volatile.Read(ref _handle);
+        if (Volatile.Read(ref _disposed) != 0 || h is null || h.IsInvalid || h.IsClosed) return false;
+        return WaitForSingleObject(h, 0) == WaitTimeout;
     }
 
     public bool TryRead(ulong address, Span<byte> buffer)
     {
-        if (_disposed || _handle == IntPtr.Zero || buffer.IsEmpty)
+        var h = Volatile.Read(ref _handle);
+        if (Volatile.Read(ref _disposed) != 0 || h is null || h.IsInvalid || h.IsClosed || buffer.IsEmpty)
             return false;
 
-        unsafe
+        bool addedRef = false;
+        try
         {
-            fixed (byte* p = buffer)
+            h.DangerousAddRef(ref addedRef);
+            unsafe
             {
-                return ReadProcessMemory(_handle, (IntPtr)address, (IntPtr)p, (nuint)buffer.Length, out nuint read)
-                       && read == (nuint)buffer.Length;
+                fixed (byte* p = buffer)
+                {
+                    return ReadProcessMemory(h.DangerousGetHandle(), (IntPtr)address, (IntPtr)p, (nuint)buffer.Length, out nuint read)
+                           && read == (nuint)buffer.Length;
+                }
             }
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+        finally
+        {
+            if (addedRef)
+                h.DangerousRelease();
         }
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        if (_handle != IntPtr.Zero)
-        {
-            CloseHandle(_handle);
-            _handle = IntPtr.Zero;
-        }
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        Interlocked.Exchange(ref _handle, null)?.Dispose();
     }
 
     private static int[] GetAllPids()
@@ -147,23 +154,35 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
         return [];
     }
 
-    private static string QueryImagePath(IntPtr hProcess)
+    private static string QueryImagePath(SafeProcessHandle hProcess)
     {
-        var sb = new StringBuilder(1024);
-        int size = sb.Capacity;
-        return QueryFullProcessImageNameW(hProcess, 0, sb, ref size) ? sb.ToString(0, size) : string.Empty;
+        const int errorInsufficientBuffer = 122;
+        int capacity = 1024;
+        while (capacity <= 32768)
+        {
+            var sb = new StringBuilder(capacity);
+            int size = sb.Capacity;
+            if (QueryFullProcessImageNameW(hProcess, 0, sb, ref size))
+                return sb.ToString(0, size);
+            if (Marshal.GetLastWin32Error() != errorInsufficientBuffer)
+                return string.Empty;
+            capacity *= 2;
+        }
+        return string.Empty;
     }
 
-    private static ulong GetMainModuleBase(IntPtr hProcess)
+    private static ulong GetMainModuleBase(SafeProcessHandle hProcess)
     {
         IntPtr[] modules = new IntPtr[256];
-        if (!EnumProcessModulesEx(hProcess, modules, modules.Length * IntPtr.Size, out int needed, ListModulesAll) || modules[0] == IntPtr.Zero)
+        if (!EnumProcessModulesEx(hProcess, modules, modules.Length * IntPtr.Size, out int needed, ListModulesAll))
         {
             int err = Marshal.GetLastWin32Error();
             if (err == 5)
                 throw new AccessDeniedException("Access denied enumerating eqgame.exe modules.");
             throw new Win32Exception(err, $"EnumProcessModulesEx failed (Win32 error {err}).");
         }
+        if (needed < IntPtr.Size || modules[0] == IntPtr.Zero)
+            throw new Win32Exception(0, "EnumProcessModulesEx returned no main module.");
         return (ulong)modules[0].ToInt64();
     }
 
@@ -175,7 +194,7 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
         EnumWindows((hwnd, lParam) =>
         {
             if (!IsWindowVisible(hwnd)) return true;
-            GetWindowThreadProcessId(hwnd, out uint pid);
+            if (GetWindowThreadProcessId(hwnd, out uint pid) == 0) return true;
             if ((int)pid == targetPid)
             {
                 if (fallback == IntPtr.Zero) fallback = hwnd;
@@ -200,25 +219,22 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
     private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+    private static extern SafeProcessHandle OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr hObject);
+    private static extern uint WaitForSingleObject(SafeProcessHandle hHandle, uint dwMilliseconds);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool ReadProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, IntPtr lpBuffer, nuint nSize, out nuint lpNumberOfBytesRead);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
-
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+    private static extern bool QueryFullProcessImageNameW(SafeProcessHandle hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
 
     [DllImport("psapi.dll", SetLastError = true)]
     private static extern bool EnumProcesses([Out] int[] lpidProcess, int cb, out int lpcbNeeded);
 
     [DllImport("psapi.dll", SetLastError = true)]
-    private static extern bool EnumProcessModulesEx(IntPtr hProcess, [Out] IntPtr[] lphModule, int cb, out int lpcbNeeded, uint dwFilterFlag);
+    private static extern bool EnumProcessModulesEx(SafeProcessHandle hProcess, [Out] IntPtr[] lphModule, int cb, out int lpcbNeeded, uint dwFilterFlag);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();

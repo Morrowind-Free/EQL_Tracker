@@ -46,15 +46,15 @@ public static class RuntimeFallbackLocator
     }
 
     public static MemoryOffsets? TryLocateFromLiveMemory(
-        IMemorySource mem, ulong moduleBase, PeImage pe, ClientBuildIdentity build)
+        IMemorySource mem, ulong moduleBase, PeImage pe, ClientBuildIdentity build, CancellationToken ct = default)
     {
         int dataRva = pe.Data.VirtualAddress;
         int dataSize = Math.Max(pe.Data.VirtualSize, pe.Data.RawSize);
 
-        int? playerRva = TryFindPlayerRva(mem, moduleBase, dataRva, dataSize);
-        if (playerRva is null) return null;
+        int? playerRva = TryFindPlayerRva(mem, moduleBase, dataRva, dataSize, ct);
+        if (playerRva is null || ct.IsCancellationRequested) return null;
 
-        int? zoneRva = TryFindZoneRva(mem, moduleBase, dataRva, dataSize);
+        int? zoneRva = TryFindZoneRva(mem, moduleBase, dataRva, dataSize, ct);
 
         return new MemoryOffsets
         {
@@ -67,9 +67,10 @@ public static class RuntimeFallbackLocator
         };
     }
 
-    public static int? TryFindPlayerRva(IMemorySource mem, ulong moduleBase, int dataRva, int dataSize)
+    public static int? TryFindPlayerRva(IMemorySource mem, ulong moduleBase, int dataRva, int dataSize, CancellationToken ct = default)
     {
         const int chunkSize = 0x10000;
+        const int pageSize = 0x1000;
         Span<byte> spawnBuf = stackalloc byte[0x180];
         Span<byte> neighborBuf = stackalloc byte[0x18];
         byte[] chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
@@ -77,20 +78,26 @@ public static class RuntimeFallbackLocator
         {
             for (int off = 0; off + 8 <= dataSize; off += chunkSize)
             {
+                if (ct.IsCancellationRequested) return null;
                 int len = Math.Min(chunkSize, dataSize - off);
                 Span<byte> chunkSpan = chunk.AsSpan(0, len);
-                if (!mem.TryRead(moduleBase + (ulong)(dataRva + off), chunkSpan))
-                    continue;
-
-                for (int i = 0; i + 8 <= chunkSpan.Length; i += 8)
+                if (mem.TryRead(moduleBase + (ulong)(dataRva + off), chunkSpan))
                 {
-                    ulong cand = BinaryPrimitives.ReadUInt64LittleEndian(chunkSpan.Slice(i, 8));
-                    if (!MemoryOffsets.IsValidUserPointer(cand)) continue;
-                    if (!mem.TryRead(cand, spawnBuf)) continue;
-                    if (!LooksLikeValidPlayerSpawn(spawnBuf)) continue;
+                    int? found = ScanPlayerCandidates(mem, chunkSpan, dataRva + off, spawnBuf, neighborBuf);
+                    if (found is not null) return found;
+                    continue;
+                }
 
-                    if (HasValidNeighborLink(mem, cand, spawnBuf, neighborBuf))
-                        return dataRva + off + i;
+                // Fallback page-by-page so a single uncommitted/guarded page does not skip the whole 64 KB chunk
+                for (int pOff = 0; pOff + 8 <= len; pOff += pageSize)
+                {
+                    if (ct.IsCancellationRequested) return null;
+                    int pLen = Math.Min(pageSize, len - pOff);
+                    Span<byte> pageSpan = chunk.AsSpan(pOff, pLen);
+                    if (!mem.TryRead(moduleBase + (ulong)(dataRva + off + pOff), pageSpan))
+                        continue;
+                    int? found = ScanPlayerCandidates(mem, pageSpan, dataRva + off + pOff, spawnBuf, neighborBuf);
+                    if (found is not null) return found;
                 }
             }
 
@@ -102,27 +109,59 @@ public static class RuntimeFallbackLocator
         }
     }
 
-    public static int? TryFindZoneRva(IMemorySource mem, ulong moduleBase, int dataRva, int dataSize)
+    private static int? ScanPlayerCandidates(
+        IMemorySource mem, ReadOnlySpan<byte> span, int baseRva, Span<byte> spawnBuf, Span<byte> neighborBuf)
+    {
+        for (int i = 0; i + 8 <= span.Length; i += 8)
+        {
+            ulong cand = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(i, 8));
+            if (!MemoryOffsets.IsValidUserPointer(cand)) continue;
+            if (!mem.TryRead(cand, spawnBuf)) continue;
+            if (!LooksLikeValidPlayerSpawn(spawnBuf)) continue;
+
+            if (HasValidNeighborLink(mem, cand, spawnBuf, neighborBuf))
+                return baseRva + i;
+        }
+        return null;
+    }
+
+    public static int? TryFindZoneRva(IMemorySource mem, ulong moduleBase, int dataRva, int dataSize, CancellationToken ct = default)
     {
         const int chunkSize = 0x20000;
+        const int pageSize = 0x1000;
+        Span<bool> pageOk = stackalloc bool[(chunkSize + pageSize - 1) / pageSize];
         byte[] chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
         try
         {
             for (int off = 0; off + 0x100 <= dataSize; off += chunkSize - 0x100)
             {
+                if (ct.IsCancellationRequested) return null;
                 int len = Math.Min(chunkSize, dataSize - off);
                 Span<byte> chunkSpan = chunk.AsSpan(0, len);
                 if (!mem.TryRead(moduleBase + (ulong)(dataRva + off), chunkSpan))
-                    continue;
-
-                for (int i = 0x81; i + 0x40 <= chunkSpan.Length; i++)
                 {
-                    // Zone short name is NUL-preceded printable ASCII, and i - 0x80 is NUL-preceded lowercase zone file name padded with NULs for 128 bytes
-                    if (chunkSpan[i - 1] != 0 || chunkSpan[i - 0x81] != 0) continue;
-                    if (!IsPrintableZoneName(chunkSpan.Slice(i, 64))) continue;
-                    if (!IsZeroPaddedZoneFile(chunkSpan.Slice(i - 0x80, 128))) continue;
-                    return dataRva + off + i;
+                    // Zero-fill failed range, then read page-by-page with readability flags
+                    chunkSpan.Clear();
+                    pageOk.Clear();
+                    int readablePages = 0;
+                    for (int pIdx = 0, pOff = 0; pOff < len; pIdx++, pOff += pageSize)
+                    {
+                        if (ct.IsCancellationRequested) return null;
+                        int pLen = Math.Min(pageSize, len - pOff);
+                        if (mem.TryRead(moduleBase + (ulong)(dataRva + off + pOff), chunk.AsSpan(pOff, pLen)))
+                        {
+                            pageOk[pIdx] = true;
+                            readablePages++;
+                        }
+                    }
+                    if (readablePages == 0) continue;
+                    int? foundPage = ScanZoneCandidates(chunkSpan, dataRva + off, pageOk, pageSize);
+                    if (foundPage is not null) return foundPage;
+                    continue;
                 }
+
+                int? found = ScanZoneCandidates(chunkSpan, dataRva + off, [], pageSize);
+                if (found is not null) return found;
             }
             return null;
         }
@@ -130,6 +169,30 @@ public static class RuntimeFallbackLocator
         {
             ArrayPool<byte>.Shared.Return(chunk);
         }
+    }
+
+    private static int? ScanZoneCandidates(ReadOnlySpan<byte> chunkSpan, int baseRva, ReadOnlySpan<bool> pageOk, int pageSize)
+    {
+        for (int i = 0x81; i + 0x40 <= chunkSpan.Length; i++)
+        {
+            if (!pageOk.IsEmpty)
+            {
+                int pStart = (i - 0x81) / pageSize;
+                int pEnd = (i + 0x3F) / pageSize;
+                bool allOk = true;
+                for (int p = pStart; p <= pEnd; p++)
+                {
+                    if (!pageOk[p]) { allOk = false; break; }
+                }
+                if (!allOk) continue;
+            }
+            // Zone short name is NUL-preceded printable ASCII, and i - 0x80 is NUL-preceded lowercase zone file name padded with NULs for 128 bytes
+            if (chunkSpan[i - 1] != 0 || chunkSpan[i - 0x81] != 0) continue;
+            if (!IsPrintableZoneName(chunkSpan.Slice(i, 64))) continue;
+            if (!IsZeroPaddedZoneFile(chunkSpan.Slice(i - 0x80, 128))) continue;
+            return baseRva + i;
+        }
+        return null;
     }
 
     private static bool HasValidNeighborLink(

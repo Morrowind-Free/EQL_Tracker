@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using EQLTracker.Core.Data;
 using EQLTracker.Core.Map;
 using EQLTracker.Core.Tracking;
 using EQLTracker.Core.UI;
@@ -72,6 +73,8 @@ public sealed record AppSettings
     public string MiniMapPack { get; init; } = "Default";
     public string MiniMapLabelMode { get; init; } = "smart";
     public double MiniMapLabelFontSize { get; init; } = 10.0;
+    public string BisEra { get; init; } = "kunark55";
+    public bool BisOnlyGlobalTop { get; init; } = true;
 
     public double? GuideWindowLeft { get; init; }
     public double? GuideWindowTop { get; init; }
@@ -79,6 +82,11 @@ public sealed record AppSettings
     public double GuideWindowHeight { get; init; } = 560;
     public double? SettingsWindowLeft { get; init; }
     public double? SettingsWindowTop { get; init; }
+    public double? DonateWindowLeft { get; init; }
+    public double? DonateWindowTop { get; init; }
+
+    public IReadOnlyList<string>? GuideSelectedClasses { get; init; }
+    public IReadOnlyList<string>? GuideSelectedRaces { get; init; }
 
     public IReadOnlyList<string> ColumnOrder { get; init; } = DefaultColumnOrder;
     public IReadOnlyDictionary<string, double> ColumnWidths { get; init; } = DefaultColumnWidths;
@@ -126,16 +134,36 @@ public sealed record AppSettings
         MiniMapPack = EqMapLoader.NormalizePackName(MiniMapPack),
         MiniMapLabelMode = MiniMapLabelMode is "smart" or "nearest_per_name" or "compact_all" ? MiniMapLabelMode : "smart",
         MiniMapLabelFontSize = Math.Clamp(double.IsFinite(MiniMapLabelFontSize) ? MiniMapLabelFontSize : 10.0, 8.5, 12.0),
+        BisEra = BisEra is "kunark55" or "classic50" ? BisEra : "kunark55",
         GuideWindowLeft = GuideWindowLeft is double gl && double.IsFinite(gl) ? gl : null,
         GuideWindowTop = GuideWindowTop is double gt && double.IsFinite(gt) ? gt : null,
         GuideWindowWidth = Math.Clamp(double.IsFinite(GuideWindowWidth) ? GuideWindowWidth : 480, 360, 1200),
         GuideWindowHeight = Math.Clamp(double.IsFinite(GuideWindowHeight) ? GuideWindowHeight : 560, 340, 1200),
         SettingsWindowLeft = SettingsWindowLeft is double sl && double.IsFinite(sl) ? sl : null,
         SettingsWindowTop = SettingsWindowTop is double st && double.IsFinite(st) ? st : null,
+        DonateWindowLeft = DonateWindowLeft is double dl && double.IsFinite(dl) ? dl : null,
+        DonateWindowTop = DonateWindowTop is double dt && double.IsFinite(dt) ? dt : null,
+        GuideSelectedClasses = NormalizeFilterList(GuideSelectedClasses),
+        GuideSelectedRaces = NormalizeFilterList(GuideSelectedRaces),
         ColumnOrder = NormalizeColumnOrder(ColumnOrder),
         ColumnWidths = NormalizeColumnWidths(ColumnWidths),
         ZoneTrackPresets = NormalizeZoneTrackPresets(ZoneTrackPresets),
     };
+
+    private static IReadOnlyList<string>? NormalizeFilterList(IReadOnlyList<string>? items)
+    {
+        if (items is null) return null;
+        var result = new List<string>(items.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string item in items)
+        {
+            if (string.IsNullOrWhiteSpace(item)) continue;
+            string clean = item.Trim();
+            if (seen.Add(clean))
+                result.Add(clean);
+        }
+        return result;
+    }
 
     private static IReadOnlyList<string> NormalizeColumnOrder(IReadOnlyList<string>? order)
     {
@@ -183,36 +211,77 @@ public sealed record AppSettings
                 continue;
 
             string zoneKey = rawZone.Trim().ToLowerInvariant();
-            List<TrackRuleSetting> list;
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var rulesByKey = new Dictionary<string, TrackRuleSetting>(StringComparer.Ordinal);
+            var orderedKeys = new List<string>();
             if (result.TryGetValue(zoneKey, out var existing))
             {
-                list = [.. existing];
                 foreach (var ex in existing)
-                    seen.Add(TrackEntry.MakeKey(ex.Label, ex.ToMatchMode()));
+                {
+                    string ek = TrackEntry.MakeKey(ex.Label, ex.ToMatchMode());
+                    rulesByKey[ek] = ex;
+                    orderedKeys.Add(ek);
+                }
             }
-            else
-            {
-                list = new List<TrackRuleSetting>();
-            }
+
             foreach (var rule in rawRules)
             {
                 if (rule is null || string.IsNullOrWhiteSpace(rule.Label))
                     continue;
-                string label = rule.Label.Trim();
+
                 var mode = rule.ToMatchMode();
-                string key = TrackEntry.MakeKey(label, mode);
-                if (key.Length == 0 || !seen.Add(key))
-                    continue;
                 var cleanAnns = rule.Annotations is { Count: > 0 }
                     ? rule.Annotations.Where(a => a is not null && !string.IsNullOrWhiteSpace(a.SourceId)).ToArray()
                     : null;
                 if (cleanAnns is { Length: 0 }) cleanAnns = null;
-                list.Add(new TrackRuleSetting(label, mode == TrackMatchMode.Contains ? "contains" : "exact", cleanAnns));
+
+                bool hasGuideAnnotation = cleanAnns is not null &&
+                    cleanAnns.Any(a => a.Kind != TrackAnnotationKind.Manual);
+
+                string label = rule.Label.Trim();
+                if (hasGuideAnnotation)
+                {
+                    string sanitized = NpcNameSanitizer.CleanSingleTrackLabel(label);
+                    if (!string.IsNullOrEmpty(sanitized))
+                        label = sanitized;
+                }
+
+                string key = TrackEntry.MakeKey(label, mode);
+                if (key.Length == 0)
+                    continue;
+
+                if (rulesByKey.TryGetValue(key, out var prevRule))
+                {
+                    var merged = prevRule.Annotations is { Count: > 0 }
+                        ? new List<TrackAnnotation>(prevRule.Annotations)
+                        : [new TrackAnnotation("manual", TrackAnnotationKind.Manual, string.Empty, string.Empty)];
+                    if (cleanAnns is not null)
+                    {
+                        foreach (var ann in cleanAnns)
+                        {
+                            if (!merged.Any(a => string.Equals(a.SourceId, ann.SourceId, StringComparison.Ordinal)))
+                                merged.Add(ann);
+                        }
+                        rulesByKey[key] = prevRule with { Annotations = merged };
+                    }
+                    else if (!merged.Any(a => a.Kind == TrackAnnotationKind.Manual))
+                    {
+                        merged.Insert(0, new TrackAnnotation("manual", TrackAnnotationKind.Manual, string.Empty, string.Empty));
+                        rulesByKey[key] = prevRule with { Annotations = merged };
+                    }
+                    continue;
+                }
+
+                orderedKeys.Add(key);
+                rulesByKey[key] = new TrackRuleSetting(label, mode == TrackMatchMode.Contains ? "contains" : "exact", cleanAnns);
             }
 
-            if (list.Count > 0)
+            if (orderedKeys.Count > 0)
+            {
+                var list = new List<TrackRuleSetting>(orderedKeys.Count);
+                foreach (string k in orderedKeys)
+                    list.Add(rulesByKey[k]);
                 result[zoneKey] = list;
+            }
         }
 
         return result;
@@ -245,6 +314,15 @@ public sealed class SettingsStore
             }
             catch
             {
+                try
+                {
+                    if (File.Exists(_filePath))
+                    {
+                        string bakPath = $"{_filePath}.corrupt.{DateTimeOffset.UtcNow:yyyyMMddHHmmss}.bak";
+                        File.Copy(_filePath, bakPath, overwrite: true);
+                    }
+                }
+                catch { }
                 return new AppSettings().Clamp();
             }
         }

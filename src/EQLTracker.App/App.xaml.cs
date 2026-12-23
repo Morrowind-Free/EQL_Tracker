@@ -49,8 +49,8 @@ public partial class App : Application
 
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        string stack = e.Exception.ToString();
-        if (stack.Contains("System.Windows.Automation.Peers", StringComparison.Ordinal))
+        if (e.Exception is KeyNotFoundException &&
+            e.Exception.ToString().Contains("System.Windows.Automation.Peers", StringComparison.Ordinal))
         {
             e.Handled = true;
             Program.WriteErrorLog(e.Exception);

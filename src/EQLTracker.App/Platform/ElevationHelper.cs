@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.IO;
+using System.Reflection;
 
 namespace EQLTracker.App.Platform;
 
@@ -9,14 +11,24 @@ public static class ElevationHelper
         string? exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe)) return false;
 
+        var psi = new ProcessStartInfo
+        {
+            FileName = exe,
+            UseShellExecute = true,
+            Verb = "runas",
+        };
+
+        if (string.Equals(Path.GetFileNameWithoutExtension(exe), "dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            string? entryDll = Assembly.GetEntryAssembly()?.Location;
+            if (string.IsNullOrWhiteSpace(entryDll) || !File.Exists(entryDll))
+                return false;
+            psi.Arguments = $"\"{entryDll}\"";
+        }
+
         try
         {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = exe,
-                UseShellExecute = true,
-                Verb = "runas",
-            });
+            using var _ = Process.Start(psi);
             return true;
         }
         catch

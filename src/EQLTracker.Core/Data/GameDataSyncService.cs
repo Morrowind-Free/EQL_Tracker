@@ -5,17 +5,25 @@ namespace EQLTracker.Core.Data;
 
 /// <summary>
 /// Polite, rate-limited background and on-demand synchronization service for EPIC, Race, BiS, and Wiki cache.
-/// P0: EPIC + ZoneIndex + RaceIndex; P1: current player zone priority; P2: background warmup.
+/// P0: EPIC + ZoneIndex + RaceIndex; P1: current player zone priority;
+/// P2: background warmup prioritizing Kunark Lv55 endgame &amp; Raid zones first.
 /// </summary>
 public sealed class GameDataSyncService : IDisposable
 {
     public static readonly TimeSpan DefaultTtl = TimeSpan.FromDays(7);
     private const string BaseToolsUrl = "https://eqlegendstools.com";
 
+    private static readonly string[] HighPriorityZoneKeys =
+    [
+        "veeshan", "sebilis", "chardok", "charasis", "karnor", "skyfire", "citymist", "burningwood",
+        "airplane", "fearplane", "hateplane", "soldungb", "permafrost", "hole", "gukbottom", "nektropos",
+    ];
+
     private readonly GameDataCacheStore _store;
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _rateGate = new(1, 1);
     private readonly ConcurrentQueue<ZoneIdentity> _priorityZones = new();
+    private readonly HashSet<string> _priorityKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _sync = new();
 
     private CancellationTokenSource? _bgCts;
@@ -23,7 +31,11 @@ public sealed class GameDataSyncService : IDisposable
     private Task? _bgTask;
     private bool _backgroundEnabled;
     private bool _disposed;
+    private int _inFlightOps;
+    private bool _resourcesDisposed;
     private long _lastRequestTicks;
+
+    private const int MaxPriorityZones = 16;
 
     public event Action<CacheSyncProgress>? ProgressChanged;
 
@@ -54,14 +66,31 @@ public sealed class GameDataSyncService : IDisposable
             _backgroundEnabled = enabled;
             if (enabled)
             {
-                _bgCts = new CancellationTokenSource();
-                var token = _bgCts.Token;
-                _bgTask = Task.Run(() => RunBackgroundWarmupAsync(token), token);
+                var cts = new CancellationTokenSource();
+                var prev = _bgTask;
+                _bgCts = cts;
+                _inFlightOps++;
+                _bgTask = Task.Run(async () =>
+                {
+                    try
+                    {
+                        if (prev is not null)
+                        {
+                            try { await prev.ConfigureAwait(false); } catch { }
+                        }
+                        if (!cts.IsCancellationRequested)
+                            await RunBackgroundWarmupAsync(cts.Token).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        cts.Dispose();
+                        ReleaseOp();
+                    }
+                });
             }
             else
             {
                 _bgCts?.Cancel();
-                _bgCts?.Dispose();
                 _bgCts = null;
             }
         }
@@ -72,25 +101,39 @@ public sealed class GameDataSyncService : IDisposable
         if (zone is null || string.IsNullOrWhiteSpace(zone.BaseZoneKey))
             return;
 
-        if (!_store.HasBisForZone(zone.BaseZoneKey, DefaultTtl))
+        if (_store.HasBisForZone(zone.BaseZoneKey, DefaultTtl))
+            return;
+
+        lock (_sync)
+        {
+            if (_disposed || _priorityKeys.Count >= MaxPriorityZones || !_priorityKeys.Add(zone.BaseZoneKey))
+                return;
             _priorityZones.Enqueue(zone);
+        }
     }
 
-    public async Task SyncManualAsync(CacheSyncScope scope, ZoneIdentity? currentZone, CancellationToken externalCt = default)
+    public async Task<bool> SyncManualAsync(CacheSyncScope scope, ZoneIdentity? currentZone, CancellationToken externalCt = default)
     {
-        CancellationTokenSource? cts;
+        CancellationTokenSource cts;
         lock (_sync)
         {
             if (_disposed || _manualCts is not null)
-                return;
-            _manualCts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
-            cts = _manualCts;
+                return false;
+            cts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
+            _manualCts = cts;
+            _inFlightOps++;
         }
 
         var ct = cts.Token;
         try
         {
             ReportProgress(true, scope, "SyncStarting", string.Empty, 0, 1);
+
+            if (scope == CacheSyncScope.CurrentZone && currentZone is null)
+            {
+                ReportProgress(false, scope, "SyncNeedZone", string.Empty, 0, 1);
+                return true;
+            }
 
             if (scope is CacheSyncScope.Epic or CacheSyncScope.All)
             {
@@ -106,24 +149,31 @@ public sealed class GameDataSyncService : IDisposable
 
             if (scope is CacheSyncScope.CurrentZone && currentZone is not null)
             {
-                ReportProgress(true, scope, "SyncFetchingZone", currentZone.CanonicalName, 0, 2);
+                int totalSteps = _store.GetAllEpics().Count == 0 ? 3 : 2;
+                int step = 0;
+                if (_store.GetAllEpics().Count == 0)
+                {
+                    ReportProgress(true, scope, "SyncFetchingEpic", "eqlegendstools.com/epic-quests", step++, totalSteps);
+                    await SyncEpicsAsync(ct).ConfigureAwait(false);
+                }
+                ReportProgress(true, scope, "SyncFetchingZone", currentZone.CanonicalName, step++, totalSteps);
                 await EnsureZoneIndexAsync(ct).ConfigureAwait(false);
-                await SyncZoneBisAndWikiAsync(currentZone, force: true, ct).ConfigureAwait(false);
-                ReportProgress(false, scope, "SyncDone", currentZone.CanonicalName, 2, 2);
-                return;
+                await SyncZoneBisAndWikiAsync(currentZone, force: true, flushImmediately: true, ct).ConfigureAwait(false);
+                ReportProgress(false, scope, "SyncDone", currentZone.CanonicalName, totalSteps, totalSteps);
+                return true;
             }
 
             if (scope is CacheSyncScope.Bis or CacheSyncScope.All)
             {
                 await EnsureZoneIndexAsync(ct).ConfigureAwait(false);
-                var zones = _store.GetZoneIndex();
+                var zones = OrderZonesByEndgamePriority(_store.GetZoneIndex());
                 int total = Math.Max(1, zones.Count);
                 for (int i = 0; i < zones.Count; i++)
                 {
                     ct.ThrowIfCancellationRequested();
                     var z = zones[i];
                     ReportProgress(true, scope, "SyncFetchingBis", z.ZoneName, i, total);
-                    await SyncZoneByEntryAsync(z, fetchNpcWiki: scope == CacheSyncScope.All, ct).ConfigureAwait(false);
+                    await SyncZoneByEntryAsync(z, fetchNpcWiki: scope == CacheSyncScope.All, flushImmediately: false, ct).ConfigureAwait(false);
                 }
             }
 
@@ -132,23 +182,31 @@ public sealed class GameDataSyncService : IDisposable
                 await SyncKnownWikiEntitiesAsync(currentZone, ct).ConfigureAwait(false);
             }
 
+            _store.FlushPendingWrites();
             ReportProgress(false, scope, "SyncDone", string.Empty, 1, 1);
+            return true;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            _store.FlushPendingWrites();
             ReportProgress(false, scope, "SyncCancelled", string.Empty, 0, 1);
+            return true;
         }
         catch (Exception ex)
         {
+            _store.FlushPendingWrites();
             ReportProgress(false, scope, "SyncError", ex.Message, 0, 1, ex.Message);
+            return true;
         }
         finally
         {
             lock (_sync)
             {
-                _manualCts?.Dispose();
-                _manualCts = null;
+                if (ReferenceEquals(_manualCts, cts))
+                    _manualCts = null;
             }
+            cts.Dispose();
+            ReleaseOp();
         }
     }
 
@@ -166,68 +224,107 @@ public sealed class GameDataSyncService : IDisposable
         var existing = isItem ? _store.FindItem(title) : _store.FindNpc(title);
         if (existing is not null) return existing;
 
-        await ThrottleAsync(ct).ConfigureAwait(false);
-        var fetched = await EqlWikiClient.FetchSummariesBatchAsync(_http, [title], ct).ConfigureAwait(false);
-        if (fetched.Count > 0)
+        lock (_sync)
         {
-            _store.MergeWikiSummaries(fetched);
-            return fetched[0];
+            if (_disposed) return null;
+            _inFlightOps++;
         }
-        return null;
+        try
+        {
+            await ThrottleAsync(250, ct).ConfigureAwait(false);
+            var fetched = await EqlWikiClient.FetchSummariesBatchAsync(_http, [title], ct).ConfigureAwait(false);
+            if (fetched.Count > 0)
+            {
+                _store.MergeWikiSummaries(fetched, flushImmediately: true);
+                string folded = Tracking.NameMatcher.FoldName(title);
+                var exact = fetched.FirstOrDefault(f => string.Equals(Tracking.NameMatcher.FoldName(f.Title), folded, StringComparison.Ordinal));
+                return exact ?? (fetched.Count == 1 ? fetched[0] : null);
+            }
+            return null;
+        }
+        finally
+        {
+            ReleaseOp();
+        }
     }
 
     private async Task RunBackgroundWarmupAsync(CancellationToken ct)
     {
         try
         {
-            // Small initial delay so app startup & memory locate get full CPU priority
             await Task.Delay(2500, ct).ConfigureAwait(false);
 
             var manifest = _store.GetManifest();
             if (manifest.EpicUpdatedUtc is null || DateTimeOffset.UtcNow - manifest.EpicUpdatedUtc.Value > DefaultTtl)
-                await SafeRun(() => SyncEpicsAsync(ct)).ConfigureAwait(false);
+                await SafeRun(() => SyncEpicsAsync(ct), ct).ConfigureAwait(false);
 
             if (manifest.ZoneIndexUpdatedUtc is null || DateTimeOffset.UtcNow - manifest.ZoneIndexUpdatedUtc.Value > DefaultTtl)
-                await SafeRun(() => EnsureZoneIndexAsync(ct)).ConfigureAwait(false);
+                await SafeRun(() => EnsureZoneIndexAsync(ct), ct).ConfigureAwait(false);
 
             if (manifest.RacesUpdatedUtc is null || DateTimeOffset.UtcNow - manifest.RacesUpdatedUtc.Value > DefaultTtl)
-                await SafeRun(() => SyncRacesAsync(ct)).ConfigureAwait(false);
+                await SafeRun(() => SyncRacesAsync(ct), ct).ConfigureAwait(false);
 
-            // Process priority zones first, then slowly warm remaining zones
+            int zonesSinceFlush = 0;
             while (!ct.IsCancellationRequested)
             {
                 if (_priorityZones.TryDequeue(out var pz))
                 {
-                    await SafeRun(() => SyncZoneBisAndWikiAsync(pz, force: false, ct)).ConfigureAwait(false);
+                    lock (_sync) _priorityKeys.Remove(pz.BaseZoneKey);
+                    await SafeRun(() => SyncZoneBisAndWikiAsync(pz, force: false, flushImmediately: true, ct), ct).ConfigureAwait(false);
+                    zonesSinceFlush = 0;
                     continue;
                 }
 
                 var nextUnwarmed = FindNextUnwarmedZone();
                 if (nextUnwarmed is not null)
                 {
-                    await SafeRun(() => SyncZoneByEntryAsync(nextUnwarmed, fetchNpcWiki: true, ct)).ConfigureAwait(false);
-                    await Task.Delay(450, ct).ConfigureAwait(false);
+                    await SafeRun(() => SyncZoneByEntryAsync(nextUnwarmed, fetchNpcWiki: true, flushImmediately: false, ct), ct).ConfigureAwait(false);
+                    zonesSinceFlush++;
+                    if (zonesSinceFlush >= 4)
+                    {
+                        _store.FlushPendingWrites();
+                        zonesSinceFlush = 0;
+                    }
+                    await Task.Delay(650, ct).ConfigureAwait(false);
                     continue;
                 }
 
-                await Task.Delay(3000, ct).ConfigureAwait(false);
+                if (zonesSinceFlush > 0)
+                {
+                    _store.FlushPendingWrites();
+                    zonesSinceFlush = 0;
+                }
+                await Task.Delay(4000, ct).ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // Normal shutdown/toggle off
+            _store.FlushPendingWrites();
         }
     }
 
     private ZoneIndexEntry? FindNextUnwarmedZone()
     {
-        var index = _store.GetZoneIndex();
-        foreach (var entry in index)
+        var ordered = OrderZonesByEndgamePriority(_store.GetZoneIndex());
+        foreach (var entry in ordered)
         {
             if (!_store.HasBisForZone(entry.CanonicalZoneKey, DefaultTtl))
                 return entry;
         }
         return null;
+    }
+
+    private static IReadOnlyList<ZoneIndexEntry> OrderZonesByEndgamePriority(IReadOnlyList<ZoneIndexEntry> zones)
+    {
+        if (zones.Count <= 1) return zones;
+
+        return zones.OrderBy(z =>
+        {
+            int hi = Array.FindIndex(HighPriorityZoneKeys, k => k.Equals(z.CanonicalZoneKey, StringComparison.OrdinalIgnoreCase));
+            if (hi >= 0) return hi;
+            if (z.Era == ExpansionEra.Kunark) return 100 + (100 - z.LevelMax);
+            return 300 + (z.HasRaidFlag ? 0 : 100) + (100 - z.LevelMax);
+        }).ToArray();
     }
 
     private async Task SyncEpicsAsync(CancellationToken ct)
@@ -251,12 +348,15 @@ public sealed class GameDataSyncService : IDisposable
             {
                 pages[slug] = await FetchStringPoliteAsync($"{BaseToolsUrl}/races/{slug}/", ct).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch { }
         }
 
-        var races = RaceQuestParser.BuildFromLivePages(pages);
-        _store.SaveRaces(races);
+        if (pages.Count > 0)
+        {
+            var races = RaceQuestParser.BuildFromLivePages(pages);
+            _store.SaveRaces(races);
+        }
     }
 
     private async Task EnsureZoneIndexAsync(CancellationToken ct)
@@ -274,7 +374,7 @@ public sealed class GameDataSyncService : IDisposable
             _store.SaveZoneIndex(zones);
     }
 
-    private async Task SyncZoneBisAndWikiAsync(ZoneIdentity zone, bool force, CancellationToken ct)
+    private async Task SyncZoneBisAndWikiAsync(ZoneIdentity zone, bool force, bool flushImmediately, CancellationToken ct)
     {
         if (!force && _store.HasBisForZone(zone.BaseZoneKey, DefaultTtl))
             return;
@@ -284,21 +384,18 @@ public sealed class GameDataSyncService : IDisposable
             string.Equals(z.CanonicalZoneKey, zone.BaseZoneKey, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(z.Slug, zone.ToolsSlug, StringComparison.OrdinalIgnoreCase));
 
-        string slug = match?.Slug ?? zone.ToolsSlug;
+        string slug = match?.Slug ?? (index.Count == 0 ? zone.ToolsSlug : string.Empty);
         string zoneName = match?.ZoneName ?? zone.CanonicalName;
         bool hasRaidFlag = match?.HasRaidFlag ?? (zone.Mode == ZoneInstanceMode.Raid);
 
-        if (!string.IsNullOrEmpty(slug))
-        {
-            await SyncZoneInternalAsync(zone.BaseZoneKey, zoneName, slug, hasRaidFlag, zone.WikiTitle, fetchNpcWiki: true, ct).ConfigureAwait(false);
-        }
+        await SyncZoneInternalAsync(zone.BaseZoneKey, zoneName, slug, hasRaidFlag, match?.Era, zone.WikiTitle, fetchNpcWiki: true, forceRefreshWiki: force, flushImmediately, ct).ConfigureAwait(false);
     }
 
-    private async Task SyncZoneByEntryAsync(ZoneIndexEntry entry, bool fetchNpcWiki, CancellationToken ct)
+    private async Task SyncZoneByEntryAsync(ZoneIndexEntry entry, bool fetchNpcWiki, bool flushImmediately, CancellationToken ct)
     {
         ZoneAliasRegistry.TryResolveByText(entry.ZoneName, out var zid);
         string wikiTitle = string.IsNullOrWhiteSpace(zid.WikiTitle) ? entry.ZoneName : zid.WikiTitle;
-        await SyncZoneInternalAsync(entry.CanonicalZoneKey, entry.ZoneName, entry.Slug, entry.HasRaidFlag, wikiTitle, fetchNpcWiki, ct).ConfigureAwait(false);
+        await SyncZoneInternalAsync(entry.CanonicalZoneKey, entry.ZoneName, entry.Slug, entry.HasRaidFlag, entry.Era, wikiTitle, fetchNpcWiki, forceRefreshWiki: false, flushImmediately, ct).ConfigureAwait(false);
     }
 
     private async Task SyncZoneInternalAsync(
@@ -306,26 +403,41 @@ public sealed class GameDataSyncService : IDisposable
         string zoneName,
         string slug,
         bool hasRaidFlag,
+        ExpansionEra? indexEra,
         string wikiZoneTitle,
         bool fetchNpcWiki,
+        bool forceRefreshWiki,
+        bool flushImmediately,
         CancellationToken ct)
     {
-        string html = await FetchStringPoliteAsync($"{BaseToolsUrl}/zones/{slug}/", ct).ConfigureAwait(false);
-        await ThrottleAsync(ct).ConfigureAwait(false);
-        var wikiDrops = await EqlWikiClient.FetchZoneDropsAsync(_http, wikiZoneTitle, ct).ConfigureAwait(false);
+        string? html = null;
+        if (!string.IsNullOrEmpty(slug))
+            html = await TryFetchStringPoliteAsync($"{BaseToolsUrl}/zones/{slug}/", ct).ConfigureAwait(false);
 
-        var (bisItems, itemSummaries) = BisZoneParser.ParseZonePage(html, zoneName, slug, hasRaidFlag, wikiDrops);
-        _store.SaveZoneBis(canonicalKey, bisItems, itemSummaries);
+        if (!string.IsNullOrEmpty(html))
+        {
+            await ThrottleAsync(300, ct).ConfigureAwait(false);
+            var wikiDrops = await EqlWikiClient.FetchZoneDropsAsync(_http, wikiZoneTitle, ct).ConfigureAwait(false);
+            var (bisItems, itemSummaries) = BisZoneParser.ParseZonePage(html, zoneName, slug, hasRaidFlag, wikiDrops, indexEra, canonicalKey);
+            _store.SaveZoneBis(canonicalKey, bisItems, itemSummaries, flushManifestImmediately: flushImmediately);
+        }
+        else
+        {
+            // Safe city zones without loot pages still get marked checked so Wiki NPC sync proceeds cleanly
+            _store.SaveZoneBis(canonicalKey, [], [], flushManifestImmediately: flushImmediately);
+        }
 
         if (fetchNpcWiki)
         {
-            var missingNpcs = _store.GetMissingNpcTitlesForZone(canonicalKey, maxCount: 30);
-            if (missingNpcs.Count > 0)
+            var npcTitles = forceRefreshWiki
+                ? _store.GetAllNpcTitlesForZone(canonicalKey, maxCount: 40)
+                : _store.GetMissingNpcTitlesForZone(canonicalKey, maxCount: 30);
+            if (npcTitles.Count > 0)
             {
-                await ThrottleAsync(ct).ConfigureAwait(false);
-                var summaries = await EqlWikiClient.FetchSummariesBatchAsync(_http, missingNpcs, ct).ConfigureAwait(false);
+                await ThrottleAsync(350, ct).ConfigureAwait(false);
+                var summaries = await EqlWikiClient.FetchSummariesBatchAsync(_http, npcTitles, ct).ConfigureAwait(false);
                 if (summaries.Count > 0)
-                    _store.MergeWikiSummaries(summaries);
+                    _store.MergeWikiSummaries(summaries, flushImmediately: flushImmediately);
             }
         }
     }
@@ -355,29 +467,39 @@ public sealed class GameDataSyncService : IDisposable
             ct.ThrowIfCancellationRequested();
             ReportProgress(true, CacheSyncScope.WikiEntities, "SyncFetchingWiki", $"{i}/{total}", i, total);
             var batch = distinct.Skip(i).Take(50).ToList();
-            await ThrottleAsync(ct).ConfigureAwait(false);
+            await ThrottleAsync(350, ct).ConfigureAwait(false);
             var summaries = await EqlWikiClient.FetchSummariesBatchAsync(_http, batch, ct).ConfigureAwait(false);
             if (summaries.Count > 0)
-                _store.MergeWikiSummaries(summaries);
+                _store.MergeWikiSummaries(summaries, flushImmediately: false);
         }
     }
 
     private async Task<string> FetchStringPoliteAsync(string url, CancellationToken ct)
     {
-        await ThrottleAsync(ct).ConfigureAwait(false);
-        using var resp = await _http.GetAsync(url, ct).ConfigureAwait(false);
+        await ThrottleAsync(350, ct).ConfigureAwait(false);
+        using var resp = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        return await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        return await EqlWikiClient.ReadBoundedStringAsync(resp, EqlWikiClient.MaxHttpResponseBytes, ct).ConfigureAwait(false);
     }
 
-    private async Task ThrottleAsync(CancellationToken ct)
+    private async Task<string?> TryFetchStringPoliteAsync(string url, CancellationToken ct)
+    {
+        await ThrottleAsync(350, ct).ConfigureAwait(false);
+        using var resp = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (resp.StatusCode == HttpStatusCode.NotFound)
+            return null;
+        resp.EnsureSuccessStatusCode();
+        return await EqlWikiClient.ReadBoundedStringAsync(resp, EqlWikiClient.MaxHttpResponseBytes, ct).ConfigureAwait(false);
+    }
+
+    private async Task ThrottleAsync(int minGapMs, CancellationToken ct)
     {
         await _rateGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            long elapsedMs = (Environment.TickCount64 - _lastRequestTicks);
-            if (elapsedMs < 350)
-                await Task.Delay((int)(350 - elapsedMs), ct).ConfigureAwait(false);
+            long elapsedMs = Environment.TickCount64 - _lastRequestTicks;
+            if (elapsedMs < minGapMs)
+                await Task.Delay((int)(minGapMs - elapsedMs), ct).ConfigureAwait(false);
             _lastRequestTicks = Environment.TickCount64;
         }
         finally
@@ -386,11 +508,11 @@ public sealed class GameDataSyncService : IDisposable
         }
     }
 
-    private static async Task SafeRun(Func<Task> action)
+    private static async Task SafeRun(Func<Task> action, CancellationToken ct)
     {
         try { await action().ConfigureAwait(false); }
-        catch (OperationCanceledException) { throw; }
-        catch { /* Swallow transient network errors in silent background warmup */ }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { }
     }
 
     private void ReportProgress(bool running, CacheSyncScope scope, string statusKey, string detail, int completed, int total, string? error = null)
@@ -398,20 +520,46 @@ public sealed class GameDataSyncService : IDisposable
         ProgressChanged?.Invoke(new CacheSyncProgress(running, scope, statusKey, detail, completed, total, error));
     }
 
+    private void ReleaseOp()
+    {
+        bool disposeResources = false;
+        lock (_sync)
+        {
+            _inFlightOps = Math.Max(0, _inFlightOps - 1);
+            if (_disposed && _inFlightOps == 0 && !_resourcesDisposed)
+            {
+                _resourcesDisposed = true;
+                disposeResources = true;
+            }
+        }
+        if (disposeResources)
+        {
+            _http.Dispose();
+            _rateGate.Dispose();
+        }
+    }
+
     public void Dispose()
     {
+        bool disposeNow = false;
         lock (_sync)
         {
             if (_disposed) return;
             _disposed = true;
             _bgCts?.Cancel();
-            _bgCts?.Dispose();
             _bgCts = null;
             _manualCts?.Cancel();
-            _manualCts?.Dispose();
-            _manualCts = null;
+            if (_inFlightOps == 0 && !_resourcesDisposed)
+            {
+                _resourcesDisposed = true;
+                disposeNow = true;
+            }
         }
-        _http.Dispose();
-        _rateGate.Dispose();
+        _store.FlushPendingWrites();
+        if (disposeNow)
+        {
+            _http.Dispose();
+            _rateGate.Dispose();
+        }
     }
 }

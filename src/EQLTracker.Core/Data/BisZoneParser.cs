@@ -40,6 +40,12 @@ public static partial class BisZoneParser
     [GeneratedRegex(@"<[^>]+>")]
     private static partial Regex HtmlTagRegex();
 
+    [GeneratedRegex(@"<h2[^>]*id=""continent-([^""]+)""[^>]*>", RegexOptions.IgnoreCase)]
+    private static partial Regex ContinentHeadingRegex();
+
+    [GeneratedRegex(@"Levels\s+(\d+)(?:[–\-](\d+)|(\+))?", RegexOptions.IgnoreCase)]
+    private static partial Regex LevelRangeRegex();
+
     private static readonly string[] KnownSlots =
     [
         "PRIMARY", "SECONDARY", "RANGE", "AMMO", "HEAD", "FACE", "EAR", "NECK",
@@ -55,6 +61,17 @@ public static partial class BisZoneParser
         var list = new List<ZoneIndexEntry>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // Track continent section offsets to classify Kunark vs Classic accurately
+        var continentPositions = new List<(int Index, ExpansionEra Era)>();
+        foreach (Match cm in ContinentHeadingRegex().Matches(html))
+        {
+            string cont = cm.Groups[1].Value.Trim();
+            var era = cont.Equals("kunark", StringComparison.OrdinalIgnoreCase)
+                ? ExpansionEra.Kunark
+                : ExpansionEra.Classic;
+            continentPositions.Add((cm.Index, era));
+        }
+
         foreach (Match m in ZoneCardRegex().Matches(html))
         {
             string slug = m.Groups[2].Value.Trim();
@@ -69,11 +86,37 @@ public static partial class BisZoneParser
             if (string.IsNullOrEmpty(zid.BaseZoneKey))
                 ZoneAliasRegistry.TryResolveByText(slug, out zid);
 
+            ExpansionEra era = ExpansionEra.Classic;
+            for (int i = continentPositions.Count - 1; i >= 0; i--)
+            {
+                if (m.Index >= continentPositions[i].Index)
+                {
+                    era = continentPositions[i].Era;
+                    break;
+                }
+            }
+            if (BisRankingEngine.IsKunarkZone(zid.BaseZoneKey))
+                era = ExpansionEra.Kunark;
+
+            int levelMax = era == ExpansionEra.Kunark ? 55 : 50;
+            var lm = LevelRangeRegex().Match(inner);
+            if (lm.Success)
+            {
+                if (lm.Groups[3].Success)
+                    levelMax = era == ExpansionEra.Kunark ? 60 : 50;
+                else if (lm.Groups[2].Success && int.TryParse(lm.Groups[2].Value, out int hi))
+                    levelMax = hi;
+                else if (int.TryParse(lm.Groups[1].Value, out int single))
+                    levelMax = single;
+            }
+
             list.Add(new ZoneIndexEntry(
                 zoneName,
                 slug,
                 zid.BaseZoneKey,
-                hasRaidFlag || zid.Mode == ZoneInstanceMode.Raid));
+                hasRaidFlag || zid.Mode == ZoneInstanceMode.Raid,
+                era,
+                levelMax));
         }
 
         return list;
@@ -84,7 +127,9 @@ public static partial class BisZoneParser
         string zoneName,
         string slug,
         bool zoneHasRaidFlag,
-        IReadOnlyDictionary<(string NpcFolded, string ItemFolded), DropInstanceType>? wikiDropInstances = null)
+        IReadOnlyDictionary<(string NpcFolded, string ItemFolded), DropInstanceType>? wikiDropInstances = null,
+        ExpansionEra? indexEra = null,
+        string? canonicalZoneKeyOverride = null)
     {
         if (string.IsNullOrWhiteSpace(html))
             return ([], []);
@@ -92,7 +137,9 @@ public static partial class BisZoneParser
         ZoneAliasRegistry.TryResolveByText(zoneName, out var zid);
         if (string.IsNullOrEmpty(zid.BaseZoneKey))
             ZoneAliasRegistry.TryResolveByText(slug, out zid);
-        string canonicalKey = zid.BaseZoneKey;
+        string canonicalKey = !string.IsNullOrWhiteSpace(canonicalZoneKeyOverride)
+            ? canonicalZoneKeyOverride.Trim().ToLowerInvariant()
+            : zid.BaseZoneKey;
 
         var tipMap = ParseTooltipData(html);
         var items = new List<BisItemInfo>();
@@ -122,12 +169,13 @@ public static partial class BisZoneParser
 
                 int rank = 0;
                 var rm = RankRegex().Match(body);
-                if (rm.Success) int.TryParse(rm.Groups[1].Value, out rank);
+                if (rm.Success && int.TryParse(rm.Groups[1].Value, out int parsedRank))
+                    rank = parsedRank;
 
-                string dropNpc = string.Empty;
+                string rawSourceHtml = string.Empty;
                 var srcM = SourceRegex().Match(body);
                 if (srcM.Success)
-                    dropNpc = CleanText(srcM.Groups[1].Value);
+                    rawSourceHtml = srcM.Groups[1].Value;
 
                 var effects = new List<string>();
                 foreach (Match em in EffectChipRegex().Matches(body))
@@ -142,39 +190,62 @@ public static partial class BisZoneParser
 
                 string slot = ExtractSlot(lines);
                 var classes = ExtractClasses(lines);
-                string resolvedDropNpc = !string.IsNullOrWhiteSpace(dropNpc) ? dropNpc : ExtractDropNpcFromLines(lines, zoneName);
-                string cleanNpc = NormalizeNpcName(resolvedDropNpc);
+                var cleanSources = NpcNameSanitizer.SplitAndCleanBisSources(rawSourceHtml, zoneName);
+                if (cleanSources.Count == 0)
+                {
+                    string fallbackSource = ExtractDropNpcFromLines(lines, zoneName);
+                    cleanSources = NpcNameSanitizer.SplitAndCleanBisSources(fallbackSource, zoneName);
+                }
 
-                DropInstanceType instance = ResolveInstanceType(
-                    cleanNpc, itemName, zoneHasRaidFlag, zid.Mode == ZoneInstanceMode.Raid, wikiDropInstances);
-
-                string dedupKey = $"{category}|{itemName}|{cleanNpc}";
-                if (!seenItems.Add(dedupKey))
-                    continue;
+                IReadOnlyList<NpcNameSanitizer.SanitizedNpcSource> sourcesToEmit = cleanSources.Count > 0
+                    ? cleanSources
+                    : [new NpcNameSanitizer.SanitizedNpcSource(string.Empty, null)];
 
                 string itemSlug = ZoneAliasRegistry.ToSlug(itemName);
-                items.Add(new BisItemInfo(
-                    ItemName: itemName,
-                    Slug: itemSlug,
-                    Category: category.Value,
-                    Rank: rank,
-                    Slot: slot,
-                    Classes: classes,
-                    Flags: flags,
-                    StatLines: lines,
-                    EffectTag: string.Join(", ", effects),
-                    DropNpc: cleanNpc,
-                    ZoneName: zoneName,
-                    CanonicalZoneKey: canonicalKey,
-                    InstanceMode: instance,
-                    ItemWikiTitle: itemName,
-                    NpcWikiTitle: string.IsNullOrEmpty(cleanNpc) ? null : cleanNpc));
+                ExpansionEra itemEra = indexEra == ExpansionEra.Kunark || BisRankingEngine.IsKunarkZone(canonicalKey)
+                    ? ExpansionEra.Kunark
+                    : ExpansionEra.Classic;
+
+                foreach (var src in sourcesToEmit)
+                {
+                    string cleanNpc = src.CleanNpc;
+                    DropInstanceType instance = ResolveInstanceType(
+                        cleanNpc, itemName, zoneHasRaidFlag, zid.Mode == ZoneInstanceMode.Raid, wikiDropInstances);
+
+                    string dedupKey = $"{category}|{itemName}|{cleanNpc}";
+                    if (!seenItems.Add(dedupKey))
+                        continue;
+
+                    var draft = new BisItemInfo(
+                        ItemName: itemName,
+                        Slug: itemSlug,
+                        Category: category.Value,
+                        Rank: rank,
+                        Slot: slot,
+                        Classes: classes,
+                        Flags: flags,
+                        StatLines: lines,
+                        EffectTag: string.Join(", ", effects),
+                        DropNpc: cleanNpc,
+                        ZoneName: zoneName,
+                        CanonicalZoneKey: canonicalKey,
+                        InstanceMode: instance,
+                        ItemWikiTitle: itemName,
+                        NpcWikiTitle: string.IsNullOrEmpty(cleanNpc) ? null : (src.WikiTitle ?? cleanNpc),
+                        Era: itemEra);
+                    items.Add(draft with { PowerScore = BisRankingEngine.ScoreItem(draft) });
+                }
 
                 if (tip is not null)
                 {
                     var summaryLines = new List<string>(lines.Count + 1);
                     if (!string.IsNullOrWhiteSpace(flags)) summaryLines.Add(flags);
                     summaryLines.AddRange(lines);
+                    var notableDrops = sourcesToEmit
+                        .Select(s => s.CleanNpc)
+                        .Where(n => !string.IsNullOrEmpty(n))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
                     itemSummaries.Add(new WikiEntitySummary(
                         Title: itemName,
                         Kind: WikiEntityKind.Item,
@@ -184,7 +255,7 @@ public static partial class BisZoneParser
                         ZoneText: zoneName,
                         LocationText: string.Empty,
                         SpecialText: string.Join(", ", effects),
-                        NotableDrops: string.IsNullOrEmpty(cleanNpc) ? [] : [cleanNpc],
+                        NotableDrops: notableDrops,
                         WikiUrl: EqlWikiClient.BuildWikiUrl(itemName),
                         TouchedUtc: DateTimeOffset.UtcNow));
                 }
@@ -247,15 +318,33 @@ public static partial class BisZoneParser
         if (wikiDrops is not null && wikiDrops.Count > 0)
         {
             string nf = Tracking.NameMatcher.FoldName(npc);
+            string nfNorm = NormalizeNpcDropKey(nf);
             string itf = Tracking.NameMatcher.FoldName(item);
             if (wikiDrops.TryGetValue((nf, itf), out var exact))
                 return exact;
-            // Fallback match by item only within this zone
+            if (nfNorm != nf && wikiDrops.TryGetValue((nfNorm, itf), out exact))
+                return exact;
             foreach (var kv in wikiDrops)
             {
-                if (string.Equals(kv.Key.ItemFolded, itf, StringComparison.Ordinal))
+                if (string.Equals(kv.Key.ItemFolded, itf, StringComparison.Ordinal) &&
+                    string.Equals(NormalizeNpcDropKey(kv.Key.NpcFolded), nfNorm, StringComparison.Ordinal))
+                {
                     return kv.Value;
+                }
             }
+            // Fallback match by item only within this zone; return Unknown if ambiguous across Normal & Raid
+            DropInstanceType itemOnly = DropInstanceType.Unknown;
+            foreach (var kv in wikiDrops)
+            {
+                if (!string.Equals(kv.Key.ItemFolded, itf, StringComparison.Ordinal) || kv.Value == DropInstanceType.Unknown)
+                    continue;
+                if (itemOnly == DropInstanceType.Unknown)
+                    itemOnly = kv.Value;
+                else if (itemOnly != kv.Value)
+                    return DropInstanceType.Unknown;
+            }
+            if (itemOnly != DropInstanceType.Unknown)
+                return itemOnly;
         }
 
         if (npc.Contains("(Raid)", StringComparison.OrdinalIgnoreCase) ||
@@ -300,39 +389,21 @@ public static partial class BisZoneParser
         return [];
     }
 
+    private static string NormalizeNpcDropKey(string folded)
+    {
+        if (string.IsNullOrEmpty(folded)) return string.Empty;
+        string s = folded.TrimStart('#').Trim();
+        return Tracking.NameMatcher.StripLeadingArticle(s);
+    }
+
     private static string ExtractDropNpcFromLines(IReadOnlyList<string> lines, string zoneName)
     {
         foreach (string line in lines)
         {
             if (line.StartsWith("Drops From:", StringComparison.OrdinalIgnoreCase))
-            {
-                string rest = line[11..].Trim();
-                int colon = rest.IndexOf(':');
-                if (colon >= 0 && colon + 1 < rest.Length)
-                    return rest[(colon + 1)..].Trim();
-                return rest;
-            }
+                return line[11..].Trim();
         }
         return string.Empty;
-    }
-
-    private static string NormalizeNpcName(string raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
-        string s = raw.Trim();
-        // Strip leading zone prefix if formatted as "Zone: NPC"
-        int colon = s.IndexOf(':');
-        if (colon > 0 && colon + 1 < s.Length && !s.Contains("Quest", StringComparison.OrdinalIgnoreCase))
-        {
-            // Keep NPC after colon if left looks like zone
-            string left = s[..colon].Trim();
-            if (ZoneAliasRegistry.TryResolveByText(left, out _))
-                s = s[(colon + 1)..].Trim();
-        }
-        if (s.StartsWith('*'))
-            s = s[1..].Trim();
-        // If multiple NPCs listed separated by comma, keep the first clean one as primary display
-        return s;
     }
 
     private static string CleanText(string raw)

@@ -75,7 +75,8 @@ public sealed class ThemePaletteTests
             "TrackMatchContains", "TipTrackMatchExact", "TipTrackMatchContains", "TrackAddConfirm",
             "QuickTrackFmt", "TipSearchQuickTrack", "WaitingCollapsedFmt", "FooterCountFmt",
             "RaidZone", "BtnEpic", "BtnRace", "BtnBis", "TipGuideEpic", "TipGuideRace", "TipGuideBis",
-            "TipSettings", "TipDonate", "DonateComingSoon", "TipCloseWindow", "TipOpenWiki",
+            "TipSettings", "TipDonate", "TipCloseWindow", "TipOpenWiki",
+            "DonateTitle", "DonateDesc", "DonateChannelWeChat", "DonateChannelAlipay", "DonateQrPlaceholder", "BtnCloseText",
             "SettingsTitle", "SecAppearance", "LblTheme", "ThemeDark", "ThemeLight", "LblLang",
             "LblAccent", "LblCustomHex", "BtnApply", "ChkShowDonate", "SecMiniMap", "LblMapLabelMode",
             "MapModeSmart", "MapModeNearest", "MapModeCompact", "LblMapFontSize", "ChkPauseCollapsed",
@@ -86,11 +87,19 @@ public sealed class ThemePaletteTests
             "SyncDone", "SyncCancelled", "SyncError", "SyncNeedZone", "SyncCacheCleared",
             "GuideTitle", "BtnSyncZoneShort", "BtnClearTab", "InstanceAll", "InstanceNormal",
             "InstanceRaid", "ChkAllZones", "GuideFilterPlaceholder", "BisGroupByMob", "BisListByItem",
+            "BisEraKunark55", "BisEraClassic50", "BisOnlyGlobalTop",
             "LblClassFilter", "BtnSelectAll", "BtnSelectNone", "LblRaceFilter", "LblSlotFilter",
             "GuideNoZone", "GuideFooterCountFmt", "GuideCacheEmptyEpic", "GuideCacheEmptyBis",
             "GuideEmptyFiltered", "TagRace", "BisDropsFromPrefix", "QuestKindKill",
             "QuestKindTalk", "QuestKindGather", "QuestKindCombine", "WikiOpenBtn",
-            "HoverDropsFrom", "HoverNotableDrops", "HoverNotCached", "HoverFetchNow"
+            "HoverDropsFrom", "HoverNotableDrops", "HoverNotCached", "HoverFetchNow",
+            "HoverTypeIdFmt", "HoverHpFmt", "HoverCoordsFmt",
+            "TipGuideHasDataFmt", "TipGuideHasDataTrackedFmt", "TipGuideNoDataFmt", "TipGuideSyncingFmt",
+            "Accent_Default", "Accent_Gold", "Accent_Sky", "Accent_Emerald",
+            "Accent_Violet", "Accent_Crimson", "Accent_Amber", "Accent_Teal",
+            "SecConnectionPerf",
+            "MenuRowWiki", "MenuRowTrack", "MenuRowCopyWay", "MenuRowCopyName",
+            "BtnSyncingShort", "SyncAlreadyRunning", "HoverRespawnFmt", "HoverPhLabel", "TipTrackPhFmt"
         ];
 
         foreach (string key in keys)
@@ -101,6 +110,10 @@ public sealed class ThemePaletteTests
                 Assert.NotEqual(key, val);
             if (key == "FooterCountFmt")
                 Assert.False(string.IsNullOrWhiteSpace(string.Format(val, 1, 2)));
+            else if (key == "TipGuideHasDataFmt" || key == "HoverTypeIdFmt")
+                Assert.False(string.IsNullOrWhiteSpace(string.Format(val, "EPIC", 5)));
+            else if (key == "TipGuideHasDataTrackedFmt")
+                Assert.False(string.IsNullOrWhiteSpace(string.Format(val, "BiS", 5, 1)));
             else if (key == "MemoryConnectedFmt")
                 Assert.False(string.IsNullOrWhiteSpace(string.Format(val, 123, "abc", "sig")));
             else if (key == "CacheStatsFmt")

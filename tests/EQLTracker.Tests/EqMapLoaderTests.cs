@@ -146,6 +146,13 @@ public sealed class EqMapLoaderTests
             var results = await Task.WhenAll(Enumerable.Range(0, 8)
                 .Select(_ => Task.Run(() => loader.LoadZone(tmp, "Default", "crushbone"))));
             Assert.All(results, r => Assert.Single(r.Lines));
+
+            // "." and invalid chars rejected; empty results are not permanently cached
+            Assert.Equal("Default", EqMapLoader.NormalizePackName("."));
+            Assert.Equal("Default", EqMapLoader.NormalizePackName("bad*pack"));
+            Assert.True(loader.LoadZone(tmp, "Default", "latezone").IsEmpty);
+            File.WriteAllText(Path.Combine(maps, "latezone.txt"), "L 0,0,0, 10,10,0, 0,255,0\n");
+            Assert.Single(loader.LoadZone(tmp, "Default", "latezone").Lines);
         }
         finally
         {

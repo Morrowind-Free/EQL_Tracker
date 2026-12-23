@@ -1,5 +1,29 @@
 namespace EQLTracker.Core.Data;
 
+public enum ExpansionEra
+{
+    Classic = 0,
+    Kunark = 1,
+}
+
+public enum BisEraMode
+{
+    Kunark55 = 0,
+    Classic50 = 1,
+}
+
+public enum CacheDataKind
+{
+    Epic = 0,
+    Races = 1,
+    ZoneIndex = 2,
+    Bis = 3,
+    Wiki = 4,
+    Cleared = 5,
+}
+
+public sealed record CacheUpdateEvent(CacheDataKind Kind, string? ZoneKey = null);
+
 public enum QuestTargetKind
 {
     Kill = 0,
@@ -77,7 +101,11 @@ public sealed record BisItemInfo(
     string CanonicalZoneKey,
     DropInstanceType InstanceMode,
     string ItemWikiTitle,
-    string? NpcWikiTitle);
+    string? NpcWikiTitle,
+    ExpansionEra Era = ExpansionEra.Classic,
+    double PowerScore = 0,
+    bool IsEndgameBiS = false,
+    int GlobalSlotRank = 0);
 
 public sealed record WikiEntitySummary(
     string Title,
@@ -90,17 +118,22 @@ public sealed record WikiEntitySummary(
     string SpecialText,
     IReadOnlyList<string> NotableDrops,
     string WikiUrl,
-    DateTimeOffset TouchedUtc);
+    DateTimeOffset TouchedUtc,
+    string RespawnText = "",
+    IReadOnlyList<string>? PlaceholderNpcs = null,
+    string PlaceholderNote = "");
 
 public sealed record ZoneIndexEntry(
     string ZoneName,
     string Slug,
     string CanonicalZoneKey,
-    bool HasRaidFlag);
+    bool HasRaidFlag,
+    ExpansionEra Era = ExpansionEra.Classic,
+    int LevelMax = 50);
 
 public sealed record GameDataManifest
 {
-    public int SchemaVersion { get; init; } = 1;
+    public int SchemaVersion { get; init; } = 3;
     public DateTimeOffset? EpicUpdatedUtc { get; init; }
     public DateTimeOffset? RacesUpdatedUtc { get; init; }
     public DateTimeOffset? ZoneIndexUpdatedUtc { get; init; }
@@ -111,6 +144,12 @@ public sealed record GameDataManifest
     public int NpcSummaryCount { get; init; }
     public int ItemSummaryCount { get; init; }
 }
+
+public sealed record ZoneGuideAvailability(
+    int EpicCount,
+    int RaceCount,
+    int BisCount,
+    bool HasZoneBisCache);
 
 public sealed record CacheStats(
     int EpicCount,

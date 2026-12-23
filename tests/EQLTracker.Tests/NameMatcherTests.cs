@@ -26,6 +26,13 @@ public sealed class NameMatcherTests
         Assert.True(NameMatcher.NameMeets("Lord Nagafen", "Lord_Nagafen", "lord nagafen"));
         Assert.True(NameMatcher.NameMeets("Queen Velazul Di'zok", "Queen_Velazul_Di'zok00", "Queen Velazul Di`zok"));
         Assert.True(NameMatcher.NameMeets("Faelin's Ring", "Faelin's_Ring", "Faelin’s Ring"));
+        // Leading '#' on internal named mobs and leading English articles ("a "/"an "/"the ")
+        Assert.True(NameMatcher.NameMeets("Kahaptra Z`Taj", "#Kahaptra_Z`Taj00", "Kahaptra Z`Taj"));
+        Assert.True(NameMatcher.NameMeets("Kahaptra Z`Taj", "#Kahaptra_Z`Taj00", "#Kahaptra Z`Taj"));
+        Assert.True(NameMatcher.NameMeets("The Spiroc Lord", "The_Spiroc_Lord00", "Spiroc Lord"));
+        Assert.True(NameMatcher.NameMeets("an orc pawn", "an_orc_pawn01", "orc pawn"));
+        Assert.False(NameMatcher.NameMeets("an ancient cyclops", "an_ancient_cyclops00", "cyclops"));
+        Assert.False(NameMatcher.NameMeets("a lioness", "a_lioness01", "lion"));
     }
 
     [Fact]

@@ -56,6 +56,7 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <DockPanel Grid.Row="0" LastChildFill="True">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
@@ -64,7 +65,7 @@
                             <Button x:Name="BtnClearTab" Style="{StaticResource ActionBtn}" Height="22" Padding="8,0" FontSize="10.5"
                                     Content="清空本类" Click="BtnClearTab_Click"/>
                         </StackPanel>
-                        <TextBlock x:Name="ZoneTitleText" Text="当前区域: —" FontSize="12" FontWeight="SemiBold"
+                        <TextBlock x:Name="ZoneTitleText" Text="—" FontSize="12" FontWeight="SemiBold"
                                    VerticalAlignment="Center" Margin="0,0,8,0"/>
                     </DockPanel>
 
@@ -82,6 +83,13 @@
                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"
                                   Checked="FilterControl_Changed" Unchecked="FilterControl_Changed"/>
                     </DockPanel>
+
+                    <StackPanel x:Name="SyncFeedbackPanel" Grid.Row="2" Visibility="Collapsed" Margin="0,6,0,0">
+                        <ProgressBar x:Name="SyncProgressBar" Height="4" Minimum="0" Maximum="100" Value="0"
+                                     Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource RowBgBrush}" BorderThickness="0"/>
+                        <TextBlock x:Name="SyncStatusText" Text="" FontSize="10.5" Margin="0,3,0,0"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                    </StackPanel>
                 </Grid>
             </Border>
 
@@ -102,7 +110,7 @@
                             <Path Data="{x:Static themes:IconPaths.Search}" Stroke="{DynamicResource TextMutedBrush}"
                                   StrokeThickness="1.5" Width="11" Height="11" Stretch="Uniform"
                                   HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,0,0" IsHitTestVisible="False"/>
-                            <TextBlock x:Name="FilterPlaceholder" Text="搜索目标、装备或NPC..." FontSize="11"
+                            <TextBlock x:Name="FilterPlaceholder" Text="搜索目标、装备或 NPC..." FontSize="11"
                                        Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
                                        Margin="25,0,8,0" IsHitTestVisible="False"/>
                         </Grid>
@@ -110,6 +118,19 @@
                                       Margin="6,0,0,0" Padding="8,0" Content="按怪分组" Visibility="Collapsed"
                                       Click="BtnBisGroupMode_Click"/>
                     </Grid>
+
+                    <!-- BiS Era + Global Top Filter Bar (for BiS tab) -->
+                    <DockPanel x:Name="BisEraPanel" Visibility="Collapsed" Margin="0,0,0,6" LastChildFill="False">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                            <ToggleButton x:Name="BtnEraKunark" Style="{StaticResource PillToggle}" Height="21" Padding="8,0" FontSize="10.5"
+                                          Margin="0,0,4,0" Content="Kunark 55级" Click="BisEra_Click" Tag="kunark55"/>
+                            <ToggleButton x:Name="BtnEraClassic" Style="{StaticResource PillToggle}" Height="21" Padding="8,0" FontSize="10.5"
+                                          Content="旧大陆 50级" Click="BisEra_Click" Tag="classic50"/>
+                        </StackPanel>
+                        <CheckBox x:Name="ChkBisOnly" DockPanel.Dock="Right" Content="仅毕业装" FontSize="10.5"
+                                  Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"
+                                  Checked="ChkBisOnly_Changed" Unchecked="ChkBisOnly_Changed"/>
+                    </DockPanel>
 
                     <!-- Class Filter Bar (for EPIC and BiS) -->
                     <StackPanel x:Name="ClassFilterPanel">
@@ -120,7 +141,7 @@
                                 <Button x:Name="BtnClassNone" Style="{StaticResource ActionBtn}" Height="19" Padding="6,0" FontSize="10"
                                         Content="清空" Click="BtnClassNone_Click"/>
                             </StackPanel>
-                            <TextBlock x:Name="LblClassFilter" Text="职业过滤（多选，随时切换）" FontSize="10.5"
+                            <TextBlock x:Name="LblClassFilter" Text="职业" FontSize="10.5"
                                        Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                         </DockPanel>
                         <WrapPanel x:Name="ClassChipsPanel" Orientation="Horizontal"/>
@@ -135,7 +156,7 @@
                                 <Button x:Name="BtnRaceNone" Style="{StaticResource ActionBtn}" Height="19" Padding="6,0" FontSize="10"
                                         Content="清空" Click="BtnRaceNone_Click"/>
                             </StackPanel>
-                            <TextBlock x:Name="LblRaceFilter" Text="种族过滤" FontSize="10.5"
+                            <TextBlock x:Name="LblRaceFilter" Text="种族" FontSize="10.5"
                                        Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                         </DockPanel>
                         <WrapPanel x:Name="RaceChipsPanel" Orientation="Horizontal"/>
@@ -143,23 +164,151 @@
 
                     <!-- Slot Filter Bar (for BiS tab) -->
                     <StackPanel x:Name="SlotFilterPanel" Visibility="Collapsed" Margin="0,5,0,0">
-                        <TextBlock x:Name="LblSlotFilter" Text="装备部位" FontSize="10.5"
+                        <TextBlock x:Name="LblSlotFilter" Text="部位" FontSize="10.5"
                                    Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,3"/>
                         <ComboBox x:Name="SlotCombo" Height="23" FontSize="11" SelectionChanged="SlotCombo_SelectionChanged"/>
                     </StackPanel>
                 </StackPanel>
             </Border>
 
-            <!-- 4. Results List -->
-            <Border Grid.Row="3" Margin="10,0,10,6" Padding="6"
+            <!-- 4. Virtualized Results List -->
+            <Border Grid.Row="3" Margin="10,0,10,6" Padding="4"
                     Background="{DynamicResource CardBgBrush}"
                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8">
                 <Grid>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel x:Name="ResultsPanel"/>
-                    </ScrollViewer>
+                    <ListBox x:Name="ResultsList"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             HorizontalContentAlignment="Stretch"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.CanContentScroll="True"
+                             ScrollViewer.ScrollChanged="ResultsList_ScrollChanged"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             VirtualizingPanel.ScrollUnit="Pixel"
+                             VirtualizingPanel.CacheLength="3,3"
+                             VirtualizingPanel.CacheLengthUnit="Page">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Margin" Value="0,0,0,5"/>
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <ContentPresenter/>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{Binding CardBg}"
+                                        BorderBrush="{Binding CardBorder}"
+                                        BorderThickness="{Binding CardBorderThickness}"
+                                        CornerRadius="6"
+                                        Padding="8,6">
+                                    <StackPanel>
+                                        <!-- Header line -->
+                                        <DockPanel LastChildFill="True">
+                                            <ItemsControl DockPanel.Dock="Right" ItemsSource="{Binding Badges}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center"/>
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Background="{Binding Bg}" CornerRadius="4" Padding="5,1" Margin="4,0,0,0">
+                                                            <TextBlock Text="{Binding Text}" FontSize="10" FontWeight="SemiBold" Foreground="{Binding Fg}"/>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <CheckBox IsChecked="{Binding IsChecked, Mode=OneWay}"
+                                                          Visibility="{Binding CheckBoxVisibility}"
+                                                          FocusVisualStyle="{x:Null}"
+                                                          VerticalAlignment="Center"
+                                                          Margin="0,0,6,0"
+                                                          Click="GuideCheckBox_Click"/>
+                                                <TextBlock Text="{Binding Title}"
+                                                           FontSize="12" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           VerticalAlignment="Center" Cursor="Hand"
+                                                           MouseEnter="EntityLink_MouseEnter" MouseLeave="EntityLink_MouseLeave"/>
+                                                <Button Style="{StaticResource IconBtn}" Width="18" Height="18" Padding="2" Margin="3,0,0,0"
+                                                        Visibility="{Binding WikiBtnVisibility}"
+                                                        Click="EntityWikiBtn_Click">
+                                                    <Path Data="{x:Static themes:IconPaths.ExternalLink}"
+                                                          Stroke="{DynamicResource InfoBrush}"
+                                                          StrokeThickness="1.6" Width="10" Height="10" Stretch="Uniform"/>
+                                                </Button>
+                                            </StackPanel>
+                                        </DockPanel>
+
+                                        <!-- Optional Secondary NPC Line (BiS List by Item) -->
+                                        <StackPanel Orientation="Horizontal" Margin="22,3,0,0" Visibility="{Binding SecondaryVisibility}">
+                                            <TextBlock Text="{Binding SecondaryPrefix}" FontSize="11"
+                                                       Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <TextBlock Text="{Binding SecondaryTitle}" FontSize="11"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Cursor="Hand"
+                                                       MouseEnter="SecondaryLink_MouseEnter" MouseLeave="EntityLink_MouseLeave"/>
+                                            <Button Style="{StaticResource IconBtn}" Width="17" Height="17" Padding="2" Margin="3,0,0,0"
+                                                    Click="SecondaryWikiBtn_Click">
+                                                <Path Data="{x:Static themes:IconPaths.ExternalLink}"
+                                                      Stroke="{DynamicResource InfoBrush}"
+                                                      StrokeThickness="1.5" Width="9" Height="9" Stretch="Uniform"/>
+                                            </Button>
+                                        </StackPanel>
+
+                                        <!-- Summary -->
+                                        <TextBlock Text="{Binding Summary}"
+                                                   Visibility="{Binding SummaryVisibility}"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="{Binding BodyMargin}"/>
+
+                                        <!-- Note -->
+                                        <TextBlock Text="{Binding Note}"
+                                                   Visibility="{Binding NoteVisibility}"
+                                                   FontSize="10.5"
+                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="{Binding SubBodyMargin}"/>
+
+                                        <!-- Chips (Items / /loc / /say) -->
+                                        <ItemsControl ItemsSource="{Binding Chips}" Visibility="{Binding ChipsVisibility}" Margin="{Binding ChipsMargin}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel Orientation="Horizontal"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Style="{StaticResource ActionBtn}"
+                                                            Height="20" Padding="6,0" Margin="0,0,4,3"
+                                                            FontSize="10.5" FontWeight="Normal"
+                                                            Content="{Binding DisplayText}"
+                                                            ToolTip="{Binding TooltipText}"
+                                                            MouseEnter="Chip_MouseEnter" MouseLeave="EntityLink_MouseLeave"
+                                                            Click="Chip_Click"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
                     <TextBlock x:Name="EmptyStateText" Visibility="Collapsed"
-                               Text="当前区域暂无匹配的条目" FontSize="11.5"
+                               Text="没有匹配的条目" FontSize="11.5"
                                Foreground="{DynamicResource TextMutedBrush}"
                                TextWrapping="Wrap" TextAlignment="Center"
                                HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20"/>
@@ -180,7 +329,7 @@
                             </ControlTemplate>
                         </Thumb.Template>
                     </Thumb>
-                    <TextBlock x:Name="FooterSummaryText" Text="0 条结果" FontSize="10.5"
+                    <TextBlock x:Name="FooterSummaryText" Text="共 0 条" FontSize="10.5"
                                Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
                 </DockPanel>
             </Border>

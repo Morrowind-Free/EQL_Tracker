@@ -11,12 +11,13 @@ public sealed class GameDataParsersTests
     {
         const string sampleHtml = """
             <!DOCTYPE html><html><head><script>
-            const CLASSES={DRU:["Druid","#3d7a2f",""],RNG:["Ranger","#4f8a5a",""],BRD:["Bard","#5b3fa0",""]};
+            const CLASSES={DRU:["Druid","#3d7a2f",""],RNG:["Ranger","#4f8a5a",""],BRD:["Bard","#5b3fa0",""],WIZ:["Wizard","#3a6a9c",""]};
             function shared(e){const a="RNG"===e;return[["Burning Woods",[[1,"[Telin Darkforest] (3234, 2871): hail, get {Worn Note}",{any:1,n:"Level 46+.",say:["req",[a?"What action should I take?":"I will take action"]]}]]]];}
             const DATA={};
             DATA.DRU=[...shared("DRU"),["Greater Faydark",[[2,"[Faelin Bloodbriar] (1500, 500): give Worn Note, get {Faelin's Ring}",{n:"Placeholder is an orc pawn."}]]]];
             DATA.RNG=[...shared("RNG"),["Plane of Hate",[[41,"Innoruuk or a mini boss: loot {Shattered Emerald of Corruption}",{r:1,any:1}]]]];
             DATA.BRD=[["Sebilis (Lute Strings)",[[29,"Raid: kill [Trakanon] (-2133, -679), loot {Undead Dragongut Strings}",{r:1}]]]];
+            DATA.WIZ=[["Permafrost",[[10,"Kill [goblin wizard|a goblin wizard (Permafrost)] and [Maestro of Rancor|Maestro] and [Spiroc Lord|The Spiroc Lord]",{n:"Multiple mobs"}]]]];
             const WIKI_NAME={"Worn Note":"Worn note"};
             const NO_PAGE=new Set(["shattered emerald of corruption"]);
             </script></head><body></body></html>
@@ -48,6 +49,33 @@ public sealed class GameDataParsersTests
         Assert.Equal("Trakanon", brdRaid.TargetNpc);
         Assert.True(brdRaid.IsRaid);
         Assert.Equal(QuestTargetKind.Kill, brdRaid.TargetKind);
+
+        var wizStep = Assert.Single(epics, e => e.ClassCode == "WIZ" && e.StepNumber == 10);
+        Assert.Equal("a goblin wizard", wizStep.TargetNpc);
+        Assert.Equal("a goblin wizard (Permafrost)", wizStep.NpcWikiTitle);
+        Assert.DoesNotContain("|", wizStep.Summary);
+        Assert.Contains("Kill goblin wizard", wizStep.Summary);
+
+        // Multi-part city disambiguation (Kaladim/Felwithe/Neriak/Erudin/Cabilis/Qeynos)
+        const string cityHtml = """
+            <!DOCTYPE html><html><head><script>
+            const CLASSES={ROG:["Rogue","",""],ENC:["Enchanter","",""],SHM:["Shaman","",""],PAL:["Paladin","",""]};
+            const DATA={};
+            DATA.ROG=[["Kaladim",[[1,"Pickpocket [Founy Jestands] (520, 307, north side): {Stained Parchment Top}"]]],["Neriak",[[2,"Pickpocket [Tani N`Mar] (650, -1300, Third Gate): {Stained Parchment Bottom}"]]]];
+            DATA.ENC=[["Felwithe",[[18,"[Farios Elianos] (380, -845, south side): give Crushed Pot"],[19,"[Merchant Nora] (145, -415, north side): give Grocery List"]]],["Neriak",[[10,"[Rysva To`Biath] (11, -848, Blind Fish): give book"]]]];
+            DATA.SHM=[["Cabilis (piece 1)",[[10,"[Vessel Drozlin] (shaman guild, 591, -826): loot {Xolion Rod}"]]]];
+            DATA.PAL=[["Erudin",[[44,"[Mairee Silentone] (761, 556, basement, Erudin Palace side): give Soulbound Hammer"]]],["Qeynos",[[1,"[Lashun Novashine] (North Qeynos, -158, -350): give Bone Chips"]]]];
+            </script></head><body></body></html>
+            """;
+        var cityEpics = EpicQuestParser.ParseHtml(cityHtml);
+        Assert.Equal("kaladimb", Assert.Single(cityEpics, e => e.TargetNpc == "Founy Jestands").CanonicalZoneKey);
+        Assert.Equal("neriakc", Assert.Single(cityEpics, e => e.TargetNpc == "Tani N`Mar").CanonicalZoneKey);
+        Assert.Equal("felwitheb", Assert.Single(cityEpics, e => e.TargetNpc == "Farios Elianos").CanonicalZoneKey);
+        Assert.Equal("felwithea", Assert.Single(cityEpics, e => e.TargetNpc == "Merchant Nora").CanonicalZoneKey);
+        Assert.Equal("neriakb", Assert.Single(cityEpics, e => e.TargetNpc == "Rysva To`Biath").CanonicalZoneKey);
+        Assert.Equal("cabeast", Assert.Single(cityEpics, e => e.TargetNpc == "Vessel Drozlin").CanonicalZoneKey);
+        Assert.Equal("erudnint", Assert.Single(cityEpics, e => e.TargetNpc == "Mairee Silentone").CanonicalZoneKey);
+        Assert.Equal("qeynos2", Assert.Single(cityEpics, e => e.TargetNpc == "Lashun Novashine").CanonicalZoneKey);
     }
 
     [Fact]
@@ -57,6 +85,7 @@ public sealed class GameDataParsersTests
         Assert.Equal(16, RaceQuestParser.GetKnownRaceSlugs().Count);
         Assert.Contains(seedOnly, r => r.RaceSlug == "dark-elf" && r.CanonicalZoneKey == "neriakc" && r.TargetNpc == "Lokar To'Biath");
         Assert.Contains(seedOnly, r => r.RaceSlug == "iksar" && r.CanonicalZoneKey == "nro" && r.TargetNpc == "Crusader Iktra");
+        Assert.Contains(seedOnly, r => r.RaceSlug == "erudite" && r.TargetNpc == "Tiam Khonsir" && r.CanonicalZoneKey == "erudnext");
 
         var htmlMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -111,6 +140,32 @@ public sealed class GameDataParsersTests
         var sum = Assert.Single(summaries);
         Assert.Equal(WikiEntityKind.Item, sum.Kind);
         Assert.Contains("Lore · Attunable", sum.SummaryLines);
+
+        // Real Befallen HTML with <span class="mob-level">, <br> multi-mob drops, and (Dark Elf Female) deduplication
+        const string befallenHtml = """
+            <section class="panel">
+              <div class="panel-head"><h2>Top Weapons in Befallen</h2></div>
+              <ol class="loot-list">
+                <li class="loot-row" data-loot-name="Enchanted Fine Steel Great Staff">
+                  <div class="rank">1</div>
+                  <div class="loot-source">Kahaptra Z`Taj <span class="mob-level">(level 22)</span></div>
+                </li>
+                <li class="loot-row" data-loot-name="Thaumaturgist Robe">
+                  <div class="rank">2</div>
+                  <div class="loot-source">the thaumaturgist <span class="mob-level">(level 18–19)</span><br>a necro acolyte <span class="mob-level">(level 15–17)</span></div>
+                </li>
+                <li class="loot-row" data-loot-name="Shadow Mail">
+                  <div class="rank">3</div>
+                  <div class="loot-source">a shadowknight (Dark Elf Female) <span class="mob-level">(level 10–14)</span><br>a shadowknight (Ogre) <span class="mob-level">(level 12–13)</span></div>
+                </li>
+              </ol>
+            </section>
+            """;
+        var (befItems, _) = BisZoneParser.ParseZonePage(befallenHtml, "Befallen", "befallen", false);
+        Assert.Equal("Kahaptra Z`Taj", Assert.Single(befItems, x => x.ItemName == "Enchanted Fine Steel Great Staff").DropNpc);
+        var robeNpcs = befItems.Where(x => x.ItemName == "Thaumaturgist Robe").Select(x => x.DropNpc).ToList();
+        Assert.Equal(["the thaumaturgist", "a necro acolyte"], robeNpcs);
+        Assert.Equal("a shadowknight", Assert.Single(befItems, x => x.ItemName == "Shadow Mail").DropNpc);
     }
 
     [Fact]
@@ -132,13 +187,13 @@ public sealed class GameDataParsersTests
               "query": {
                 "pages": [
                   {
-                    "title": "Lord Nagafen",
+                    "title": "Brother Qwinn",
                     "revisions": [
                       {
                         "timestamp": "2026-12-21T23:01:03Z",
                         "slots": {
                           "main": {
-                            "content": "{{Namedmobpage\n| name = Lord Nagafen\n| race = Lava Dragon\n| class = [[Warrior]]\n| level = 55\n| zone = [[Nagafen's Lair]]\n| location = (-1395, -871)\n| HP = 32000\n| special = Summon, Unmezzable\n| drops =\n* [[Cloak of Flames]]\n}}"
+                            "content": "{{Namedmobpage\n| name = Brother Qwinn\n| race = [[Human]]\n| class = [[Monk]]\n| level = 55\n| zone = [[South Karana]]\n| location = {{Loc|South Karana|-4833, 3176|(-4833, 3176)}}\n| respawn_time = 20 min\n| HP = 12000\n| special = Summon\n| known_loot = \n<ul><li>{{:Fishbone Earring}}</li></ul>\n| description = Placeholders include:\n* [[Narra Tanith]]\n* [[an escaped Splitpaw gnoll]]\n| drops =\n* [[Cloak of Flames]]\n}}"
                           }
                         }
                       }
@@ -152,8 +207,16 @@ public sealed class GameDataParsersTests
         var npc = Assert.Single(entities);
         Assert.Equal(WikiEntityKind.Npc, npc.Kind);
         Assert.Equal("Lv55", npc.LevelText);
-        Assert.Equal("HP 32000", npc.HpText);
+        Assert.Equal("HP 12000", npc.HpText);
+        Assert.Equal("20 min", npc.RespawnText);
+        Assert.Contains("Fishbone Earring", npc.NotableDrops);
         Assert.Contains("Cloak of Flames", npc.NotableDrops);
+        Assert.Contains("Human · Monk", npc.SummaryLines);
+        Assert.Contains("Respawn: 20 min", npc.SummaryLines);
+        Assert.NotNull(npc.PlaceholderNpcs);
+        Assert.Contains("Narra Tanith", npc.PlaceholderNpcs);
+        Assert.Contains("an escaped Splitpaw gnoll", npc.PlaceholderNpcs);
+        Assert.DoesNotContain(npc.SummaryLines, l => l.Contains("[[", StringComparison.Ordinal) || l.Contains("{{", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -180,18 +243,38 @@ public sealed class GameDataParsersTests
         try
         {
             var store = new GameDataCacheStore(tmp);
+            var events = new List<CacheUpdateEvent>();
+            store.CacheUpdatedDetailed += ev => events.Add(ev);
+
             store.SaveEpics([
-                new EpicStepTarget("BRD-29", "BRD", "Bard", "Old Sebilis", "sebilis", true, 29, "Trakanon", QuestTargetKind.Kill, ["Undead Dragongut Strings"], "Kill Trakanon", "", "-2133, -679", [], "Trakanon", ["Undead Dragongut Strings"])
+                new EpicStepTarget("BRD-29", "BRD", "Bard", "Old Sebilis", "sebilis", true, 29, "Trakanon", QuestTargetKind.Kill, ["Undead Dragongut Strings"], "Kill Trakanon", "", "-2133, -679", [], "Trakanon", ["Undead Dragongut Strings"]),
+                new EpicStepTarget("ROG-1", "ROG", "Rogue", "South Kaladim", "kaladima", false, 1, "Founy Jestands", QuestTargetKind.Talk, ["Stained Parchment Top"], "Pickpocket Founy Jestands (520, 307, north side)", "", "520, 307", [], "Founy Jestands", ["Stained Parchment Top"])
             ]);
+            // Simulate legacy manifest SchemaVersion=2 on disk to verify v3 multi-part city migration
+            File.WriteAllText(Path.Combine(tmp, "manifest.json"), """{"SchemaVersion":2}""");
+
             store.SaveZoneBis("chardok",
-                [new BisItemInfo("Shard of Night", "shard-of-night", BisCategory.Weapon, 1, "PRIMARY", ["SHD"], "Lore", ["DMG: 21"], "", "Queen Velazul Di`zok", "Chardok", "chardok", DropInstanceType.Raid, "Shard of Night", "Queen Velazul Di`zok")],
+                [new BisItemInfo("Shard of Night", "shard-of-night", BisCategory.Weapon, 1, "PRIMARY", ["SHD"], "Lore", ["DMG: 21"], "", "Queen Velazul Di`zok", "Chardok", "chardok", DropInstanceType.Raid, "Shard of Night", "Queen Velazul Di`zok", ExpansionEra.Kunark, 150)],
                 [new WikiEntitySummary("Shard of Night", WikiEntityKind.Item, ["Slot: PRIMARY"], "", "", "Chardok", "", "", ["Queen Velazul Di`zok"], "https://eqlwiki.com/Shard_of_Night", DateTimeOffset.UtcNow)]);
 
+            Assert.True(File.Exists(Path.Combine(tmp, "zones", "chardok.json.gz")));
+            Assert.Contains(events, e => e.Kind == CacheDataKind.Bis && e.ZoneKey == "chardok");
+
             var reloaded = new GameDataCacheStore(tmp);
+            File.WriteAllText(Path.Combine(tmp, "manifest.json"), """{"SchemaVersion":2}""");
             reloaded.LoadFromDisk();
             Assert.Single(reloaded.GetEpicsForZone("sebilis"));
-            Assert.Single(reloaded.GetBisForZone("chardok"));
+            Assert.Single(reloaded.GetEpicsForZone("kaladimb"));
+            Assert.Empty(reloaded.GetEpicsForZone("kaladima"));
+            Assert.Single(reloaded.GetBisForZone("chardok", BisEraMode.Kunark55));
+            Assert.Empty(reloaded.GetBisForZone("chardok", BisEraMode.Classic50));
             Assert.NotNull(reloaded.FindItem("Shard of Night"));
+
+            var avail = reloaded.GetZoneAvailability("chardok", BisEraMode.Kunark55, bisOnlyGlobalTop: false);
+            Assert.Equal(0, avail.EpicCount);
+            Assert.Equal(0, avail.RaceCount);
+            Assert.Equal(1, avail.BisCount);
+            Assert.True(avail.HasZoneBisCache);
 
             reloaded.ClearAll();
             Assert.Empty(reloaded.GetEpicsForZone("sebilis"));
@@ -201,5 +284,98 @@ public sealed class GameDataParsersTests
         {
             if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
+    }
+
+    [Fact]
+    public void RaceQuestParser_NullsWikiTitleForGenericSingleAndMultiWordMobs()
+    {
+        var seed = RaceQuestParser.BuildFromSeedOnly();
+        foreach (string generic in (string[])["kobold", "goblin", "orc", "Innkeeper", "a ghost gill", "a fire drake", "a ghoul"])
+        {
+            var matches = seed.Where(r => r.TargetNpc == generic).ToList();
+            Assert.NotEmpty(matches);
+            Assert.All(matches, m => Assert.Null(m.NpcWikiTitle));
+        }
+    }
+
+    [Fact]
+    public void EpicQuestParser_HandlesMalformedJsDollarSharedCommentsAndFreeport()
+    {
+        const string html = """
+            <!DOCTYPE html><html><script>
+            const CLASSES={DRU:["Druid","",""],RNG:["Ranger","",""],WAR:["Warrior","",""]};
+            // Don't break on apostrophe in comment
+            function shared(e){const a="RNG"===e;return[["North Freeport",[[1,"Pay $100 $$ a?x [Telin] 'a?foo:bar'",{n:"Placeholder is Foo or Bar (cave)."}]]]];}
+            const DATA={};
+            DATA.DRU=[...shared("DRU"),["East Freeport",[[1,"Talk to [NPC Two]"]]]];
+            DATA.WAR=[[a:1],["Freeport",[[2,"Broken step"]]]];
+            </script></html>
+            """;
+        var epics = EpicQuestParser.ParseHtml(html);
+        var dru1 = Assert.Single(epics, e => e.ClassCode == "DRU" && e.Id == "DRU-1");
+        Assert.Contains("$100 $$", dru1.Summary);
+        Assert.Contains("a?foo:bar", dru1.Summary);
+        Assert.Equal("freportn", dru1.CanonicalZoneKey);
+
+        var dup = Assert.Single(epics, e => e.ClassCode == "DRU" && e.Id == "DRU-1-2");
+        Assert.Equal("freporte", dup.CanonicalZoneKey);
+
+        var ph = Assert.Single(epics, e => e.Id == "DRU-1-PH");
+        Assert.Equal("Foo", ph.TargetNpc);
+    }
+
+    [Fact]
+    public void EqlWikiClient_RespectsTemplateDepthUrlValidationAndRaidPrecedence()
+    {
+        Assert.False(EqlWikiClient.IsAllowedWikiUrl("https://eqlwiki.com:8443/Foo"));
+        Assert.False(EqlWikiClient.IsAllowedWikiUrl("https://user:pass@eqlwiki.com/Foo"));
+
+        var drops = new Dictionary<(string, string), DropInstanceType>();
+        EqlWikiClient.ParseEqlDropsJson("""{"eqldrops":{"rows":[{"npc":"Boss","item":"Sword","instance":"normal"}]}}""", DropInstanceType.Normal, drops);
+        EqlWikiClient.ParseEqlDropsJson("""{"eqldrops":{"rows":[{"npc":"Boss","item":"Sword","instance":"raid"}]}}""", DropInstanceType.Raid, drops);
+        Assert.Equal(DropInstanceType.Raid, drops[(NameMatcher.FoldName("Boss"), NameMatcher.FoldName("Sword"))]);
+
+        const string wikitext = """
+            {{Namedmobpage
+            | name = Test Boss
+            | level = 55
+            | description = Line1 {{Inner
+            | name = WrongNestedName
+            }}
+            Line2 after nested template
+            }}
+            {{OtherTemplate
+            | name = WrongLaterTemplate
+            | level = 1
+            }}
+            """;
+        var parsed = EqlWikiClient.ParseWikitextEntity("Test Boss", wikitext, DateTimeOffset.UtcNow);
+        Assert.NotNull(parsed);
+        Assert.Equal("Test Boss", parsed.Title);
+        Assert.Equal("Lv55", parsed.LevelText);
+    }
+
+    [Fact]
+    public void BisZoneParser_DoesNotLeakCrossZoneDropsFromTooltipLines()
+    {
+        const string html = """
+            <section class="panel"><h2>Top Gear</h2>
+              <ol><li class="loot-row" data-loot-name="Multi Zone Helm"><div class="rank">1</div><div class="loot-source"></div></li></ol>
+            </section>
+            <script id="zoneTooltipData" type="application/json">
+            {"itemTips":{"Multi Zone Helm":{"flags":"","lines":["Slot: HEAD","Drops From: Befallen: MobA; Chardok: MobB"]}}}
+            </script>
+            """;
+        var (items, _) = BisZoneParser.ParseZonePage(html, "Chardok", "chardok", false);
+        var only = Assert.Single(items);
+        Assert.Equal("MobB", only.DropNpc);
+    }
+
+    [Fact]
+    public void ZoneAliasRegistry_FallbackBaseKeyIsConsistent()
+    {
+        var resolved = ZoneAliasRegistry.Resolve("", "", "Mystery Dungeon", "", 0);
+        ZoneAliasRegistry.TryResolveByText("Mystery Dungeon", out var byText);
+        Assert.Equal(resolved.BaseZoneKey, byText.BaseZoneKey);
     }
 }

@@ -115,24 +115,6 @@
                                   StrokeThickness="1.8" Width="13" Height="13" Stretch="Uniform"/>
                         </Button>
                     </StackPanel>
-
-                    <!-- Donate Placeholder Popover -->
-                    <Popup x:Name="DonatePopup"
-                           PlacementTarget="{Binding ElementName=BtnDonate}"
-                           Placement="Bottom"
-                           StaysOpen="False"
-                           AllowsTransparency="True"
-                           Focusable="False">
-                        <Border Background="{DynamicResource CardElevatedBrush}"
-                                BorderBrush="{DynamicResource AccentBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Padding="12,8"
-                                Margin="0,4,0,0">
-                            <TextBlock x:Name="DonatePopupText" Text="该功能开发中，敬请期待" FontSize="12"
-                                       FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                        </Border>
-                    </Popup>
                 </Grid>
             </Border>
 
@@ -384,7 +366,6 @@
                                     <Border Background="{DynamicResource RowBgBrush}"
                                             BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                                             CornerRadius="5" Padding="6,2" Margin="0,2,4,0"
-                                            ToolTip="{Binding NoteText}"
                                             MouseEnter="MissingTracked_MouseEnter" MouseLeave="EntityName_MouseLeave">
                                         <StackPanel>
                                             <StackPanel Orientation="Horizontal">
@@ -431,7 +412,7 @@
                         <Button x:Name="BtnGuideEpic" Style="{StaticResource ActionBtn}" Height="23" Padding="9,0" Margin="0,0,5,0"
                                 Click="BtnGuideEpic_Click">
                             <StackPanel Orientation="Horizontal">
-                                <Path Data="{x:Static themes:IconPaths.Sword}" Stroke="{DynamicResource AccentBrush}"
+                                <Path x:Name="IconBtnEpic" Data="{x:Static themes:IconPaths.Sword}" Stroke="{DynamicResource AccentBrush}"
                                       StrokeThickness="1.6" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,5,0"/>
                                 <TextBlock x:Name="LblBtnEpic" Text="EPIC" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </StackPanel>
@@ -439,7 +420,7 @@
                         <Button x:Name="BtnGuideRace" Style="{StaticResource ActionBtn}" Height="23" Padding="9,0" Margin="0,0,5,0"
                                 Click="BtnGuideRace_Click">
                             <StackPanel Orientation="Horizontal">
-                                <Path Data="{x:Static themes:IconPaths.Flag}" Stroke="{DynamicResource GoodBrush}"
+                                <Path x:Name="IconBtnRace" Data="{x:Static themes:IconPaths.Flag}" Stroke="{DynamicResource GoodBrush}"
                                       StrokeThickness="1.6" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,5,0"/>
                                 <TextBlock x:Name="LblBtnRace" Text="种族" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </StackPanel>
@@ -447,7 +428,7 @@
                         <Button x:Name="BtnGuideBis" Style="{StaticResource ActionBtn}" Height="23" Padding="9,0"
                                 Click="BtnGuideBis_Click">
                             <StackPanel Orientation="Horizontal">
-                                <Path Data="{x:Static themes:IconPaths.Crown}" Stroke="{DynamicResource InfoBrush}"
+                                <Path x:Name="IconBtnBis" Data="{x:Static themes:IconPaths.Crown}" Stroke="{DynamicResource InfoBrush}"
                                       StrokeThickness="1.6" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,5,0"/>
                                 <TextBlock x:Name="LblBtnBis" Text="BiS" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </StackPanel>
@@ -661,19 +642,21 @@
                                                   VirtualizingPanel.CacheLength="4,4"
                                                   VirtualizingPanel.CacheLengthUnit="Item"
                                                   GridViewColumnHeader.Click="GridViewColumnHeader_Click"
+                                                  ScrollViewer.ScrollChanged="SpawnList_ScrollChanged"
+                                                  ContextMenuOpening="SpawnList_ContextMenuOpening"
                                                   PreviewMouseLeftButtonUp="SpawnList_PreviewMouseLeftButtonUp">
                             <ListView.ContextMenu>
                                 <ContextMenu>
-                                    <MenuItem Header="EQL Wiki" Click="MenuRowOpenWiki_Click"/>
-                                    <MenuItem Header="Track / Untrack" Click="MenuRowToggleTrack_Click"/>
-                                    <MenuItem Header="Copy /loc" Click="MenuRowCopyLoc_Click"/>
-                                    <MenuItem Header="Copy Name" Click="MenuRowCopyName_Click"/>
+                                    <MenuItem x:Name="MenuRowWiki" Header="EQL Wiki" Click="MenuRowOpenWiki_Click"/>
+                                    <MenuItem x:Name="MenuRowTrack" Header="Track / Untrack" Click="MenuRowToggleTrack_Click"/>
+                                    <MenuItem x:Name="MenuRowCopyWay" Header="Copy /way" Click="MenuRowCopyLoc_Click"/>
+                                    <MenuItem x:Name="MenuRowCopyName" Header="Copy Name" Click="MenuRowCopyName_Click"/>
                                 </ContextMenu>
                             </ListView.ContextMenu>
                             <ListView.ItemContainerStyle>
                                 <Style TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
-                                    <Setter Property="ToolTip" Value=""/>
-                                    <EventSetter Event="ToolTipOpening" Handler="SpawnListItem_ToolTipOpening"/>
+                                    <EventSetter Event="MouseEnter" Handler="SpawnListItem_MouseEnter"/>
+                                    <EventSetter Event="MouseLeave" Handler="EntityName_MouseLeave"/>
                                 </Style>
                             </ListView.ItemContainerStyle>
                             <ListView.View>
@@ -729,8 +712,7 @@
                                     <GridViewColumn x:Name="ColName" Width="175" Header="名称">
                                         <GridViewColumn.CellTemplate>
                                             <DataTemplate>
-                                                <DockPanel VerticalAlignment="Center" Background="Transparent"
-                                                           MouseEnter="SpawnRowName_MouseEnter" MouseLeave="EntityName_MouseLeave">
+                                                <DockPanel VerticalAlignment="Center" Background="Transparent">
                                                     <Button DockPanel.Dock="Right" Style="{StaticResource IconBtn}"
                                                             Width="18" Height="18" Padding="2" Margin="4,0,0,0"
                                                             Tag="{Binding WikiTitle}" Click="BtnOpenWiki_Click">

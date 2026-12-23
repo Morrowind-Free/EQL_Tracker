@@ -276,6 +276,24 @@ public static partial class ZoneAliasRegistry
             presetKey);
     }
 
+    public static bool TryGetByBaseKey(string? baseKey, out ZoneIdentity identity)
+    {
+        if (!string.IsNullOrWhiteSpace(baseKey) && ByBaseKey.TryGetValue(baseKey.Trim(), out var entry))
+        {
+            identity = new ZoneIdentity(
+                entry.BaseZoneKey,
+                entry.BaseZoneKey,
+                entry.CanonicalName,
+                entry.ToolsSlug,
+                entry.WikiTitle,
+                entry.InherentlyRaid ? ZoneInstanceMode.Raid : ZoneInstanceMode.Normal,
+                entry.InherentlyRaid ? $"{entry.BaseZoneKey}::raid" : entry.BaseZoneKey);
+            return true;
+        }
+        identity = new ZoneIdentity(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, ZoneInstanceMode.Normal, string.Empty);
+        return false;
+    }
+
     public static bool TryResolveByText(string? zoneText, out ZoneIdentity identity)
     {
         string norm = NormalizeLookup(zoneText);
@@ -298,7 +316,7 @@ public static partial class ZoneAliasRegistry
             clean = clean[..paren].Trim();
 
         string slug = ToSlug(clean);
-        string baseKey = slug.Replace("-", string.Empty, StringComparison.Ordinal);
+        string baseKey = slug.Replace('-', '_');
         identity = new ZoneIdentity(baseKey, baseKey, clean, slug, clean, ZoneInstanceMode.Normal, baseKey);
         return false;
     }

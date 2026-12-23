@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 
 namespace EQLTracker.App.Platform;
@@ -10,16 +11,19 @@ public static class ClipboardHelper
     public static bool TrySetText(string text)
     {
         if (string.IsNullOrEmpty(text)) return false;
-        for (int attempt = 0; attempt < 6; attempt++)
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA) return false;
+
+        for (int attempt = 0; attempt < 4; attempt++)
         {
             try
             {
-                Clipboard.SetDataObject(text, false);
+                Clipboard.SetDataObject(text, copy: true);
                 return true;
             }
-            catch
+            catch (ExternalException)
             {
-                Thread.Sleep(15);
+                if (attempt < 3)
+                    Thread.Sleep(10);
             }
         }
         return false;

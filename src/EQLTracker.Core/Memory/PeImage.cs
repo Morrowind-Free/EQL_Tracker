@@ -23,12 +23,26 @@ public sealed class PeImage
         Sections = sections;
     }
 
+    private const long MaxPeFileBytes = 256L * 1024 * 1024;
+
     public static PeImage LoadFromFile(string path)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var ms = new MemoryStream();
-        stream.CopyTo(ms);
-        return Parse(ms.ToArray());
+        long length = stream.Length;
+        if (length <= 0 || length > MaxPeFileBytes)
+            throw new InvalidDataException($"PE file size out of range: {length} bytes.");
+
+        byte[] blob = new byte[length];
+        int total = 0;
+        while (total < blob.Length)
+        {
+            int read = stream.Read(blob, total, blob.Length - total);
+            if (read <= 0) break;
+            total += read;
+        }
+        if (total < blob.Length)
+            Array.Resize(ref blob, total);
+        return Parse(blob);
     }
 
     public static PeImage Parse(byte[] blob)
@@ -113,7 +127,8 @@ public sealed class PeImage
             if ((b0 == 0x48 || b0 == 0x4C) && bytes[i + 1] == 0x8D && (bytes[i + 2] & 0xC7) == 0x05)
             {
                 int disp = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(i + 3, 4));
-                if (t.VirtualAddress + i + 7 + disp == targetRva)
+                long rva = (long)t.VirtualAddress + i + 7L + disp;
+                if (rva == targetRva)
                     hits.Add(i);
             }
         }

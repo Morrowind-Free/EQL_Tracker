@@ -197,7 +197,7 @@ public sealed class SnapshotReaderTests
         Assert.NotNull(world);
         Assert.True(world.IsReadable);
         Assert.Equal(0, world.Self.Level);
-        Assert.Equal(100, world.Self.Hp);
+        Assert.Equal(0, world.Self.Hp);
 
         // Negative OffPlayer returns null
         Assert.Null(SnapshotReader.TryReadWorld(mem, modBase, offsets with { OffPlayer = -1 }));
@@ -206,10 +206,17 @@ public sealed class SnapshotReaderTests
         const ulong mobAddr = 0x20001000;
         mem.Map(playerAddr, MakeSpawn(0, mobAddr, 1, 2, 3, 0, "Moriu", "Moriu", 0, 1));
         mem.Map(mobAddr, MakeSpawn(playerAddr, 0, 10, 20, 0, float.NaN, "a_bat01", "a bat", 1, 2));
-        var sanitizedWorld = SnapshotReader.TryReadWorld(mem, modBase, offsets with { OffZone = null, SpawnHpMax = -1 });
+        var sanitizedWorld = SnapshotReader.TryReadWorld(mem, modBase, offsets with { OffZone = null, SpawnHp = -1, SpawnHpMax = -1 });
         Assert.NotNull(sanitizedWorld);
         Assert.False(sanitizedWorld.HasHpMaxOffset);
         Assert.Single(sanitizedWorld.Actors);
         Assert.Equal(0f, sanitizedWorld.Actors[0].Heading);
+        Assert.Null(sanitizedWorld.Actors[0].HpPercent);
+
+        // Living mob containing "corpse" in name (not marker=2, not *_corpse) must remain visible
+        mem.Map(mobAddr, MakeSpawn(playerAddr, 0, 10, 20, 0, 0, "a_corpse_eater01", "a corpse eater", 1, 99));
+        var eaterWorld = SnapshotReader.TryReadWorld(mem, modBase, offsets with { OffZone = null });
+        Assert.NotNull(eaterWorld);
+        Assert.Contains(eaterWorld.Actors, a => a.InternalName == "a_corpse_eater01");
     }
 }

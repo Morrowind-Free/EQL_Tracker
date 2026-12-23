@@ -57,7 +57,7 @@ public static partial class RaceQuestParser
 
         // Erudite
         new("1", "erudite", "Erudite", "The Warrens", "kobold", QuestTargetKind.Kill, "Kill kobolds until Heretics capped; save Kobold Molars", "", "Kobold Molar"),
-        new("2", "erudite", "Erudite", "Paineel", "Tiam Khonsir", QuestTargetKind.Talk, "Turn in Kobold Molars for Deepwater Knights faction", "", "Kobold Molar"),
+        new("2", "erudite", "Erudite", "Erudin", "Tiam Khonsir", QuestTargetKind.Talk, "Turn in Kobold Molars for Deepwater Knights faction", "", "Kobold Molar"),
         new("3", "erudite", "Erudite", "East Freeport", "Palatos Kynarn", QuestTargetKind.Talk, "Buy ~1000 Capt. Orlin's Spiced Ale from Nesin Tapper beside him & turn in", "", "Capt. Orlin's Spiced Ale"),
 
         // Froglok
@@ -170,7 +170,7 @@ public static partial class RaceQuestParser
                 Summary: summary,
                 RouteNotes: routeNotes,
                 CoordsText: coords,
-                NpcWikiTitle: seed.TargetNpc.Contains(' ') && seed.TargetNpc is "a ghost gill" or "a fire drake" or "a ghoul" or "kobold" or "goblin" or "orc" or "Innkeeper"
+                NpcWikiTitle: seed.TargetNpc is "a ghost gill" or "a fire drake" or "a ghoul" or "kobold" or "goblin" or "orc" or "Innkeeper"
                     ? null
                     : seed.TargetNpc,
                 ItemWikiTitles: seed.Items));

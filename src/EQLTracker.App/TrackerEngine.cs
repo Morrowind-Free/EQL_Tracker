@@ -75,7 +75,10 @@ public sealed class TrackerEngine : IDisposable
     private string _activeZoneKey = string.Empty;
     private bool _hasPendingPreZoneAdds;
     private Thread? _thread;
-    private bool _disposed;
+    private volatile bool _disposed;
+    private int _cleanupRefs = 1;
+    private long _snapshotSeq;
+    private long _lastEmittedSeq;
     private UiPresenceState _presence = new(true, true, false, false, true);
     private Func<bool>? _isAppForegroundProvider;
     private IReadOnlyList<GameProcessInfo> _cachedClients = [];
@@ -387,6 +390,7 @@ public sealed class TrackerEngine : IDisposable
         lock (_sync)
         {
             if (_disposed || _thread is not null) return;
+            Interlocked.Increment(ref _cleanupRefs);
             _thread = new Thread(RunLoop)
             {
                 Name = "EQLTracker.Engine",
@@ -438,6 +442,16 @@ public sealed class TrackerEngine : IDisposable
         finally
         {
             DisposeProcess();
+            ReleaseCleanupRef();
+        }
+    }
+
+    private void ReleaseCleanupRef()
+    {
+        if (Interlocked.Decrement(ref _cleanupRefs) == 0)
+        {
+            _wakeEvent.Dispose();
+            _cts.Dispose();
         }
     }
 
@@ -486,10 +500,10 @@ public sealed class TrackerEngine : IDisposable
                 _process = Win32ProcessMemory.Open(target);
                 _offsets = null;
                 _offsetsPersisted = false;
-                _relocationMonitor.Reset();
                 _ticksSinceValidation = 0;
                 lock (_sync)
                 {
+                    _relocationMonitor.Reset();
                     _skipSignatureForBuildSha = null;
                     _consecutiveIdleTicks = 0;
                 }
@@ -542,7 +556,8 @@ public sealed class TrackerEngine : IDisposable
                     MemoryOffsets? located = skipSigSha == build.Sha256
                         ? null
                         : PeSignatureLocator.TryLocate(pe, build);
-                    located ??= RuntimeFallbackLocator.TryLocateFromLiveMemory(proc, proc.ModuleBase, pe, build);
+                    located ??= RuntimeFallbackLocator.TryLocateFromLiveMemory(proc, proc.ModuleBase, pe, build, _cts.Token);
+                    if (_cts.IsCancellationRequested || _disposed) return 0;
 
                     if (located is null)
                     {
@@ -569,8 +584,11 @@ public sealed class TrackerEngine : IDisposable
             if (validation == LiveValidationResult.PlayerUnavailable)
             {
                 _ticksSinceValidation = 0;
-                _relocationMonitor.RecordPlayerUnavailable();
-                lock (_sync) _chimeTracker.ObserveEntries(null, null);
+                lock (_sync)
+                {
+                    _relocationMonitor.RecordPlayerUnavailable();
+                    _chimeTracker.ObserveEntries(null, null);
+                }
                 EmitNonConnected(TrackerConnectionState.WaitingForWorld, clients, proc.Pid, proc.MainWindowHandle, offsets.Build.ShortBuildId);
                 return 500;
             }
@@ -589,8 +607,11 @@ public sealed class TrackerEngine : IDisposable
             var validation = RuntimeFallbackLocator.ValidateLiveFrame(proc, proc.ModuleBase, offsets);
             if (validation == LiveValidationResult.PlayerUnavailable)
             {
-                _relocationMonitor.RecordPlayerUnavailable();
-                lock (_sync) _chimeTracker.ObserveEntries(null, null);
+                lock (_sync)
+                {
+                    _relocationMonitor.RecordPlayerUnavailable();
+                    _chimeTracker.ObserveEntries(null, null);
+                }
                 EmitNonConnected(TrackerConnectionState.WaitingForWorld, clients, proc.Pid, proc.MainWindowHandle, offsets.Build.ShortBuildId);
                 return 500;
             }
@@ -605,10 +626,12 @@ public sealed class TrackerEngine : IDisposable
             return HandleCorruptionOrIncomplete(integrity.Kind == FrameIntegrityKind.Corrupt, clients, proc, offsets);
         }
 
-        _relocationMonitor.RecordValidFrame();
+        lock (_sync) _relocationMonitor.RecordValidFrame();
         if (!_offsetsPersisted)
         {
-            _offsetCache.Save(offsets);
+            // Keep degraded runtime-fallback session-only so full signature discovery is retried next launch
+            if (!string.Equals(offsets.Source, "runtime-fallback", StringComparison.OrdinalIgnoreCase))
+                _offsetCache.Save(offsets);
             _offsetsPersisted = true;
         }
         _ticksSinceValidation = validatedThisTick ? 1 : _ticksSinceValidation + 1;
@@ -646,7 +669,7 @@ public sealed class TrackerEngine : IDisposable
         }
 
         if (presence.MainWindowVisible || presence.MiniMapVisible)
-            SnapshotUpdated?.Invoke(snapshot);
+            RaiseSnapshotIfCurrent(snapshot, Interlocked.Increment(ref _snapshotSeq));
 
         IntPtr fg = Win32ProcessMemory.GetForegroundWindowHandle();
         bool isFg = (proc.MainWindowHandle != IntPtr.Zero && fg == proc.MainWindowHandle) ||
@@ -661,11 +684,15 @@ public sealed class TrackerEngine : IDisposable
         MemoryOffsets offsets)
     {
         long nowMs = Environment.TickCount64;
-        bool shouldRelocate = isCorrupt
-            ? _relocationMonitor.RecordCorruptFrame(nowMs, offsets.Source, out bool skipSignatureNext)
-            : _relocationMonitor.RecordIncompleteFrame(nowMs, offsets.Source, out skipSignatureNext);
-
-        lock (_sync) _chimeTracker.ObserveEntries(null, null);
+        bool shouldRelocate;
+        bool skipSignatureNext;
+        lock (_sync)
+        {
+            shouldRelocate = isCorrupt
+                ? _relocationMonitor.RecordCorruptFrame(nowMs, offsets.Source, out skipSignatureNext)
+                : _relocationMonitor.RecordIncompleteFrame(nowMs, offsets.Source, out skipSignatureNext);
+            _chimeTracker.ObserveEntries(null, null);
+        }
 
         if (shouldRelocate)
         {
@@ -811,15 +838,31 @@ public sealed class TrackerEngine : IDisposable
             var snapshot = BuildConnectedSnapshot(
                 cached.World, cached.Offsets, cached.Clients, cached.Pid, cached.Hwnd, cached.GameDir,
                 mode, updateChime: false, out _, out _);
-            SnapshotUpdated?.Invoke(snapshot);
+            RaiseSnapshotIfCurrent(snapshot, Interlocked.Increment(ref _snapshotSeq));
             return;
         }
         if (nonConnected is not null)
         {
+            long seq = Interlocked.Increment(ref _snapshotSeq);
             var updated = nonConnected with { MissingTrackedEntries = entriesSnapshot };
-            lock (_sync) _lastNonConnected = updated;
-            SnapshotUpdated?.Invoke(updated);
+            lock (_sync)
+            {
+                if (_disposed || _lastConnected is not null) return;
+                _lastNonConnected = updated;
+            }
+            RaiseSnapshotIfCurrent(updated, seq);
         }
+    }
+
+    private void RaiseSnapshotIfCurrent(TrackerUiSnapshot snapshot, long seq)
+    {
+        if (_disposed) return;
+        lock (_sync)
+        {
+            if (_disposed || seq < _lastEmittedSeq) return;
+            _lastEmittedSeq = seq;
+        }
+        SnapshotUpdated?.Invoke(snapshot);
     }
 
     internal TrackerUiSnapshot BuildConnectedSnapshot(
@@ -904,7 +947,7 @@ public sealed class TrackerEngine : IDisposable
             activeEntries = _trackSet.Entries;
         }
 
-        if (updatedPresets is not null)
+        if (updatedPresets is not null && !_disposed)
             ZonePresetsChanged?.Invoke(updatedPresets);
 
         var me = world.Self;
@@ -1032,8 +1075,9 @@ public sealed class TrackerEngine : IDisposable
             0,
             EmptyTrackedIds,
             false);
+        long seq = Interlocked.Increment(ref _snapshotSeq);
         lock (_sync) _lastNonConnected = snap;
-        SnapshotUpdated?.Invoke(snap);
+        RaiseSnapshotIfCurrent(snap, seq);
     }
 
     public void Dispose()
@@ -1051,11 +1095,8 @@ public sealed class TrackerEngine : IDisposable
         }
 
         bool joined = thread is null || thread.Join(1500);
-        if (joined)
-        {
+        if (joined && thread is null)
             DisposeProcess();
-            _wakeEvent.Dispose();
-            _cts.Dispose();
-        }
+        ReleaseCleanupRef();
     }
 }

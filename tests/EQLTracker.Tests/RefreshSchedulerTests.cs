@@ -57,5 +57,9 @@ public sealed class RefreshSchedulerTests
             RefreshScheduler.ComputeNext(expanded, false, true, isForeground: true, activeChange: false, consecutiveIdleTicks: 4));
         Assert.Equal(new RefreshDecision(RefreshMode.Full, 1200),
             RefreshScheduler.ComputeNext(expanded, false, true, isForeground: false, activeChange: true, consecutiveIdleTicks: 0));
+
+        // Hidden window must not return Full even if MainWindowExpanded is true
+        var hiddenExpanded = new UiPresenceState(false, true, false, false, PauseWhenCollapsed: true);
+        Assert.Equal(RefreshMode.Paused, RefreshScheduler.ResolveMode(hiddenExpanded, false, false));
     }
 }

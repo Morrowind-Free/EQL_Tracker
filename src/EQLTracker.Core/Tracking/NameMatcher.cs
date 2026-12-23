@@ -63,6 +63,27 @@ public static partial class NameMatcher
     /// </summary>
     public static string PlainName(string? name) => PlainFromFolded(FoldName(name));
 
+    /// <summary>
+    /// Removes a single leading '#' prefix used by EQ named-mob internal names (e.g. "#Kahaptra_Z'Taj00").
+    /// </summary>
+    public static string StripLeadingHash(string folded) =>
+        folded.Length > 1 && folded[0] == '#' ? folded[1..].TrimStart() : folded;
+
+    /// <summary>
+    /// Removes a leading English article ("a ", "an ", "the ") from an already-folded name
+    /// when the remaining core name is at least 3 characters long.
+    /// </summary>
+    public static string StripLeadingArticle(string folded)
+    {
+        if (folded.StartsWith("the ", StringComparison.Ordinal) && folded.Length - 4 >= 3)
+            return folded[4..];
+        if (folded.StartsWith("an ", StringComparison.Ordinal) && folded.Length - 3 >= 3)
+            return folded[3..];
+        if (folded.StartsWith("a ", StringComparison.Ordinal) && folded.Length - 2 >= 3)
+            return folded[2..];
+        return folded;
+    }
+
     public static string SelectLabel(string displayName, string internalName, string nameMode) =>
         nameMode == "internal"
             ? (string.IsNullOrEmpty(internalName) ? displayName : internalName)
@@ -70,7 +91,8 @@ public static partial class NameMatcher
 
     /// <summary>
     /// True when wanted matches either displayName or internalName.
-    /// Exact FoldName always counts; if wanted has no trailing digits, PlainName also counts.
+    /// Exact FoldName always counts; if wanted has no trailing digits, PlainName, '#' hash-prefix stripping,
+    /// and leading-article ("a "/"an "/"the ") equivalence also count without matching partial substrings.
     /// </summary>
     public static bool NameMeets(string? displayName, string? internalName, string? wanted)
     {
@@ -86,7 +108,21 @@ public static partial class NameMatcher
         if (folded != plain || plain.Length == 0)
             return false;
 
-        return plain == PlainFromFolded(fd) || plain == PlainFromFolded(fi);
+        string fdPlain = PlainFromFolded(fd);
+        string fiPlain = PlainFromFolded(fi);
+        string fdNoHash = StripLeadingHash(fdPlain);
+        string fiNoHash = StripLeadingHash(fiPlain);
+        string wantedNoHash = StripLeadingHash(plain);
+
+        if (wantedNoHash == fdNoHash || wantedNoHash == fiNoHash)
+            return true;
+
+        string baseWanted = StripLeadingArticle(wantedNoHash);
+        if (baseWanted.Length < 3)
+            return false;
+
+        return baseWanted == StripLeadingArticle(fdNoHash) ||
+               baseWanted == StripLeadingArticle(fiNoHash);
     }
 
     public static bool NameContains(string? displayName, string? internalName, string? wanted)

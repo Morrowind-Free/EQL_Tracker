@@ -25,6 +25,10 @@ public sealed class SettingsAndCacheTests
                 BackgroundCacheEnabled = false,
                 MiniMapLabelMode = "nearest_per_name",
                 MiniMapLabelFontSize = 11.5,
+                BisEra = "classic50",
+                BisOnlyGlobalTop = false,
+                GuideSelectedClasses = ["BRD", "ROG", "rog", " "],
+                GuideSelectedRaces = ["dark-elf", "iksar"],
                 WindowWidth = 600,
                 WindowHeight = 700,
                 ShowPet = true,
@@ -44,6 +48,10 @@ public sealed class SettingsAndCacheTests
             Assert.False(loaded.BackgroundCacheEnabled);
             Assert.Equal("nearest_per_name", loaded.MiniMapLabelMode);
             Assert.Equal(11.5, loaded.MiniMapLabelFontSize);
+            Assert.Equal("classic50", loaded.BisEra);
+            Assert.False(loaded.BisOnlyGlobalTop);
+            Assert.Equal(["BRD", "ROG"], loaded.GuideSelectedClasses);
+            Assert.Equal(["dark-elf", "iksar"], loaded.GuideSelectedRaces);
             Assert.True(loaded.ShowPet);
             Assert.False(loaded.ShowPlayer);
             Assert.Equal("darish", loaded.Contain);
@@ -266,6 +274,29 @@ public sealed class SettingsAndCacheTests
     }
 
     [Fact]
+    public void AppSettingsClamp_SanitizesLegacyGuideTrackLabelsWithLevelMetadata()
+    {
+        var legacyAnn = new TrackAnnotation("bis:mob:kahaptra", TrackAnnotationKind.BiS, "BiS", "Enchanted Fine Steel Great Staff");
+        var dirty = new AppSettings
+        {
+            ZoneTrackPresets = new Dictionary<string, IReadOnlyList<TrackRuleSetting>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["befallen"] =
+                [
+                    new TrackRuleSetting("Kahaptra Z`Taj (level 22)", "exact", [legacyAnn]),
+                    new TrackRuleSetting("Manual Boss (note)", "exact", null), // manual rule is untouched
+                ],
+            },
+        };
+
+        var clean = dirty.Clamp();
+        var befRules = clean.ZoneTrackPresets["befallen"];
+        Assert.Equal(2, befRules.Count);
+        Assert.Equal("Kahaptra Z`Taj", befRules[0].Label);
+        Assert.Equal("Manual Boss (note)", befRules[1].Label);
+    }
+
+    [Fact]
     public async Task OffsetCache_ConcurrentSavesAndReadsDoNotThrow_AndRejectsCorruptSave()
     {
         string tmp = Path.Combine(Path.GetTempPath(), $"eql_tracker_cache_conc_{Guid.NewGuid():N}");
@@ -348,6 +379,85 @@ public sealed class SettingsAndCacheTests
         {
             if (Directory.Exists(tmp))
                 Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SettingsStore_BacksUpCorruptJson_AndNormalizePreservesManualFlag()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"eql_corrupt_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string settingsPath = Path.Combine(tmp, "settings.json");
+            File.WriteAllText(settingsPath, "{ invalid json");
+            var store = new SettingsStore(settingsPath);
+            var loaded = store.Load();
+            Assert.Equal("Dark", loaded.Theme);
+            Assert.Single(Directory.GetFiles(tmp, "settings.json.corrupt.*.bak"));
+
+            var clamped = new AppSettings
+            {
+                ZoneTrackPresets = new Dictionary<string, IReadOnlyList<TrackRuleSetting>>
+                {
+                    ["sebilis"] =
+                    [
+                        new TrackRuleSetting("Trakanon", "exact", [new TrackAnnotation("epic:BRD-29", EQLTracker.Core.Tracking.TrackAnnotationKind.Epic, "BRD", "Epic")]),
+                        new TrackRuleSetting("Trakanon", "exact", null),
+                    ],
+                },
+            }.Clamp();
+            var anns = clamped.ZoneTrackPresets["sebilis"][0].Annotations;
+            Assert.NotNull(anns);
+            Assert.Contains(anns, a => a.Kind == TrackAnnotationKind.Manual);
+            Assert.Contains(anns, a => a.Kind == TrackAnnotationKind.Epic);
+        }
+        finally
+        {
+            Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task GameDataCacheStore_PersistsMigrationHandlesNullsAndConcurrentClear()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"eql_cache_mig_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            File.WriteAllText(Path.Combine(tmp, "manifest.json"), """{"SchemaVersion":1,"CachedZoneBisUtc":null}""");
+            using (var fs = File.Create(Path.Combine(tmp, "wiki-entities.json.gz")))
+            using (var gz = new System.IO.Compression.GZipStream(fs, System.IO.Compression.CompressionLevel.Fastest))
+                System.Text.Json.JsonSerializer.Serialize(gz, new { Npcs = (object?)null, Items = (object?)null });
+
+            var store = new EQLTracker.Core.Data.GameDataCacheStore(tmp);
+            store.LoadFromDisk();
+            Assert.Equal(3, store.GetManifest().SchemaVersion);
+
+            // Migration persisted to disk as SchemaVersion 3
+            string persistedJson = File.ReadAllText(Path.Combine(tmp, "manifest.json"));
+            Assert.Contains("\"SchemaVersion\": 3", persistedJson, StringComparison.Ordinal);
+
+            // Case-insensitive lookup works after reload
+            store.SaveZoneBis("Sebilis", [], [], flushManifestImmediately: true);
+            var reloaded = new EQLTracker.Core.Data.GameDataCacheStore(tmp);
+            reloaded.LoadFromDisk();
+            Assert.True(reloaded.HasBisForZone("sebilis", TimeSpan.FromDays(1)));
+            Assert.True(reloaded.HasBisForZone("SEBILIS", TimeSpan.FromDays(1)));
+
+            // Concurrent SaveZoneBis and ClearAll do not throw or deadlock
+            var tasks = new List<Task>();
+            for (int i = 0; i < 6; i++)
+            {
+                int idx = i;
+                tasks.Add(Task.Run(() => reloaded.SaveZoneBis($"zone{idx}", [], [], flushManifestImmediately: true)));
+                if (i % 2 == 0) tasks.Add(Task.Run(reloaded.ClearAll));
+            }
+            await Task.WhenAll(tasks);
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
     }
 }

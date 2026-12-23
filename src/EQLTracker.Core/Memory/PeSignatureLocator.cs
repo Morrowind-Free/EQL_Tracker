@@ -103,10 +103,10 @@ public static class PeSignatureLocator
                         (text[t + 2] & 0xC7) == 0x05)
                     {
                         int disp = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(t + 3, 4));
-                        int rva = textVa + t + 7 + disp;
-                        if (pe.IsInDataSection(rva))
+                        long rvaLong = (long)textVa + t + 7L + disp;
+                        if (rvaLong >= 0 && rvaLong <= int.MaxValue && pe.IsInDataSection((int)rvaLong))
                         {
-                            offPlayer = rva;
+                            offPlayer = (int)rvaLong;
                             hp = ValidOffset(candHp);
                             hpMax = ValidOffset(candHpMax);
                             mana = ValidOffset(candMana);
@@ -208,7 +208,7 @@ public static class PeSignatureLocator
             if (text[i] == 0x48 && text[i + 1] == 0x8B && text[i + 2] == 0x05)
             {
                 int disp = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(i + 3, 4));
-                if (textVa + i + 7 + disp == offPlayer &&
+                if ((long)textVa + i + 7L + disp == offPlayer &&
                     text[i + 7] == 0x83 && text[i + 8] == 0xB8 && text[i + 13] == 0xFF)
                 {
                     int petOff = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(i + 9, 4));
@@ -246,9 +246,9 @@ public static class PeSignatureLocator
                 if ((text[i] == 0x48 || text[i] == 0x4C) && text[i + 1] == 0x8D && (text[i + 2] & 0xC7) == 0x05)
                 {
                     int disp = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(i + 3, 4));
-                    int rva = textVa + i + 7 + disp;
-                    if (pe.IsInDataSection(rva))
-                        return rva;
+                    long rvaLong = (long)textVa + i + 7L + disp;
+                    if (rvaLong >= 0 && rvaLong <= int.MaxValue && pe.IsInDataSection((int)rvaLong))
+                        return (int)rvaLong;
                 }
             }
         }
@@ -274,9 +274,9 @@ public static class PeSignatureLocator
                     text[i + 11] == 0x8D && (text[i + 12] & 0xC7) == 0x05)
                 {
                     int disp = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(i + 13, 4));
-                    int rva = textVa + i + 17 + disp;
-                    if (pe.IsInDataSection(rva))
-                        return rva;
+                    long rvaLong = (long)textVa + i + 17L + disp;
+                    if (rvaLong >= 0 && rvaLong <= int.MaxValue && pe.IsInDataSection((int)rvaLong))
+                        return (int)rvaLong;
                 }
             }
         }
@@ -303,21 +303,21 @@ public static class PeSignatureLocator
                     (text[j + 7] == 0x48 || text[j + 7] == 0x4C) && text[j + 8] == 0x8B && text[j + 11] == 0x30)
                 {
                     int disp = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(j + 3, 4));
-                    int rva = textVa + j + 7 + disp;
-                    if (!pe.IsInDataSection(rva))
+                    long rvaLong = (long)textVa + j + 7L + disp;
+                    if (rvaLong < 0 || rvaLong > int.MaxValue || !pe.IsInDataSection((int)rvaLong))
                         continue;
 
-                    offWorldData = rva;
+                    offWorldData = (int)rvaLong;
                     int zLo = Math.Max(0, j - 0x38);
                     for (int k = j - 6; k >= zLo; k--)
                     {
                         if (text[k] == 0x8B && (text[k + 1] & 0xC7) == 0x05)
                         {
                             int zDisp = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(k + 2, 4));
-                            int zRva = textVa + k + 6 + zDisp;
-                            if (pe.IsInDataSection(zRva))
+                            long zRvaLong = (long)textVa + k + 6L + zDisp;
+                            if (zRvaLong >= 0 && zRvaLong <= int.MaxValue && pe.IsInDataSection((int)zRvaLong))
                             {
-                                offZoneId = zRva;
+                                offZoneId = (int)zRvaLong;
                                 break;
                             }
                         }

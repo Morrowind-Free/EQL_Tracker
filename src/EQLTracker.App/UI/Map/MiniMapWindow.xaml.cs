@@ -150,6 +150,14 @@ public partial class MiniMapWindow : Window
         Close();
     }
 
+    public void ShowNear(Window owner, IEnumerable<Window>? otherOpenWindows = null)
+    {
+        Topmost = _settings.Topmost;
+        if (!(_settings.MiniMapLeft is double l && _settings.MiniMapTop is double t && UiHelpers.IsOnAnyScreen(l, t)))
+            UiHelpers.PlaceWindowWithoutOverlap(this, owner, otherOpenWindows);
+        OverlayFocusBehavior.SafeShow(this);
+    }
+
     private void ApplyGeometry()
     {
         Width = _settings.MiniMapWidth;
@@ -159,12 +167,6 @@ public partial class MiniMapWindow : Window
         {
             Left = l;
             Top = t;
-        }
-        else
-        {
-            var area = SystemParameters.WorkArea;
-            Left = area.Left + 24;
-            Top = area.Top + 60;
         }
     }
 
@@ -236,6 +238,11 @@ public partial class MiniMapWindow : Window
         if (e.OriginalSource is DependencyObject dep &&
             (UiHelpers.HasAncestor<ButtonBase>(dep) || UiHelpers.HasAncestor<ComboBox>(dep)))
             return;
+        if (e.ClickCount >= 2)
+        {
+            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+            return;
+        }
         if (e.LeftButton == MouseButtonState.Pressed)
         {
             try { DragMove(); }

@@ -72,4 +72,29 @@ public sealed class RuntimeFallbackTests
         BinaryPrimitives.WriteUInt64LittleEndian(playerBytes.AsSpan(MemoryOffsets.SpawnNext, 8), 0);
         Assert.Equal(LiveValidationResult.Valid, RuntimeFallbackLocator.ValidateLiveFrame(mem, moduleBase, offsets));
     }
+
+    [Fact]
+    public void TryFindPlayerRva_FallsBackPageByPage_WhenChunkContainsUnmappedTail()
+    {
+        const ulong moduleBase = 0x140000000;
+        const int dataRva = 0xCF0000;
+        const ulong playerAddr = 0x20000000;
+
+        // Only first 0x1000 page mapped out of a 0x10000 chunk, so full-chunk read fails
+        var firstPage = new byte[0x1000];
+        BinaryPrimitives.WriteUInt64LittleEndian(firstPage.AsSpan(0x200, 8), playerAddr);
+
+        var playerBytes = new byte[0x780];
+        BinaryPrimitives.WriteSingleLittleEndian(playerBytes.AsSpan(MemoryOffsets.SpawnY, 4), 10f);
+        Encoding.ASCII.GetBytes("Moriu\0", playerBytes.AsSpan(MemoryOffsets.SpawnInternal));
+        playerBytes[MemoryOffsets.SpawnMarker] = 0;
+        BinaryPrimitives.WriteUInt32LittleEndian(playerBytes.AsSpan(MemoryOffsets.SpawnId, 4), 101);
+
+        var mem = new FakeMemorySource();
+        mem.Map(moduleBase + (ulong)dataRva, firstPage);
+        mem.Map(playerAddr, playerBytes);
+
+        int? found = RuntimeFallbackLocator.TryFindPlayerRva(mem, moduleBase, dataRva, 0x10000);
+        Assert.Equal(dataRva + 0x200, found);
+    }
 }

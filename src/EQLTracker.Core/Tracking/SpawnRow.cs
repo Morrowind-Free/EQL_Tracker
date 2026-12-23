@@ -11,7 +11,7 @@ public sealed record SpawnRow(
     float Y,
     float X,
     float Z,
-    int HpPercent,
+    int? HpPercent,
     double Distance,
     RelativeDirection Direction)
 {

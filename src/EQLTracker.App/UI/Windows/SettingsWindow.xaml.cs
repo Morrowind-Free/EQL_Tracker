@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using EQLTracker.App.Platform;
 using EQLTracker.Core.Config;
 using EQLTracker.Core.Data;
@@ -21,11 +22,19 @@ public partial class SettingsWindow : Window
     private readonly GameDataSyncService _syncService;
     private readonly bool _smokeTestMode;
     private readonly List<(string Id, Button Btn, Border Ring)> _swatchControls = [];
+    private readonly Dictionary<(bool IsLight, string Id), SolidColorBrush> _swatchBrushCache = [];
+    private readonly SolidColorBrush _lightRingStroke;
+    private readonly SolidColorBrush _darkRingStroke;
+    private readonly DispatcherTimer _statsDebounceTimer;
 
     private AppSettings _settings;
     private TrackerUiSnapshot? _latestSnapshot;
     private bool _syncing;
-    private bool _allowClose;
+    private bool _hasPositioned;
+    private volatile bool _allowClose;
+    private string _appliedLanguage = string.Empty;
+    private bool _appliedIsLight;
+    private string _appliedAccent = string.Empty;
 
     public event Action<AppSettings>? SettingsChanged;
     public event Action? RelocateRequested;
@@ -42,10 +51,23 @@ public partial class SettingsWindow : Window
         _syncService = syncService;
         _smokeTestMode = smokeTestMode;
 
+        _lightRingStroke = new SolidColorBrush(Color.FromArgb(64, 15, 23, 42));
+        _lightRingStroke.Freeze();
+        _darkRingStroke = new SolidColorBrush(Color.FromArgb(72, 255, 255, 255));
+        _darkRingStroke.Freeze();
+
         OverlayFocusBehavior.Attach(this);
         BuildAccentSwatches();
+        PopulateMapLabelModes();
 
-        _cacheStore.CacheUpdated += OnCacheUpdated;
+        _statsDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _statsDebounceTimer.Tick += (_, _) =>
+        {
+            _statsDebounceTimer.Stop();
+            if (IsVisible) RefreshCacheStatsText();
+        };
+
+        _cacheStore.CacheUpdatedDetailed += OnCacheUpdatedDetailed;
         _syncService.ProgressChanged += OnSyncProgressChanged;
 
         ApplyGeometry();
@@ -60,10 +82,45 @@ public partial class SettingsWindow : Window
 
     public void ApplySettingsExternal(AppSettings settings)
     {
+        var prev = _settings;
         _settings = settings.Clamp();
         Topmost = _settings.Topmost;
-        SyncControlsFromSettings();
-        ApplyLocalization();
+
+        bool langChanged = !string.Equals(prev.Language, _settings.Language, StringComparison.Ordinal);
+        bool uiChanged = langChanged ||
+                         !string.Equals(prev.Theme, _settings.Theme, StringComparison.Ordinal) ||
+                         !string.Equals(prev.AccentColor, _settings.AccentColor, StringComparison.OrdinalIgnoreCase) ||
+                         Math.Abs(prev.BackgroundOpacity - _settings.BackgroundOpacity) > 1e-4 ||
+                         prev.ShowDonateButton != _settings.ShowDonateButton ||
+                         prev.PauseWhenCollapsed != _settings.PauseWhenCollapsed ||
+                         prev.AdaptiveRefresh != _settings.AdaptiveRefresh ||
+                         prev.BackgroundCacheEnabled != _settings.BackgroundCacheEnabled ||
+                         !string.Equals(prev.MiniMapLabelMode, _settings.MiniMapLabelMode, StringComparison.Ordinal) ||
+                         Math.Abs(prev.MiniMapLabelFontSize - _settings.MiniMapLabelFontSize) > 0.05;
+
+        if (langChanged)
+            ApplyLocalization();
+        if (uiChanged)
+            SyncControlsFromSettings();
+    }
+
+    public void ResetPositionIfOffScreen()
+    {
+        if (!UiHelpers.IsOnAnyScreen(Left, Top))
+        {
+            var area = SystemParameters.WorkArea;
+            _syncing = true;
+            try
+            {
+                Left = Math.Max(area.Left + 24, area.Right - Width - 40);
+                Top = area.Top + 60;
+            }
+            finally
+            {
+                _syncing = false;
+            }
+            SavePosition();
+        }
     }
 
     public void UpdateSnapshot(TrackerUiSnapshot? snapshot)
@@ -73,10 +130,40 @@ public partial class SettingsWindow : Window
             RefreshMemoryInfoText();
     }
 
+    public void ShowNear(Window owner, IEnumerable<Window>? otherOpenWindows = null)
+    {
+        Topmost = _settings.Topmost;
+        if (!_hasPositioned)
+        {
+            _hasPositioned = true;
+            _syncing = true;
+            try
+            {
+                if (_settings.SettingsWindowLeft is double l && _settings.SettingsWindowTop is double t && UiHelpers.IsOnAnyScreen(l, t))
+                {
+                    Left = l;
+                    Top = t;
+                }
+                else
+                {
+                    UiHelpers.PlaceWindowWithoutOverlap(this, owner, otherOpenWindows);
+                }
+            }
+            finally
+            {
+                _syncing = false;
+            }
+        }
+        RefreshMemoryInfoText();
+        RefreshCacheStatsText();
+        OverlayFocusBehavior.SafeShow(this);
+    }
+
     public void ForceClose()
     {
         _allowClose = true;
-        _cacheStore.CacheUpdated -= OnCacheUpdated;
+        _statsDebounceTimer.Stop();
+        _cacheStore.CacheUpdatedDetailed -= OnCacheUpdatedDetailed;
         _syncService.ProgressChanged -= OnSyncProgressChanged;
         Close();
     }
@@ -86,6 +173,7 @@ public partial class SettingsWindow : Window
         AccentSwatchesPanel.Children.Clear();
         _swatchControls.Clear();
 
+        var swatchTemplate = CreateSwatchButtonTemplate();
         foreach (var preset in ThemePalettes.AccentPresets)
         {
             var ring = new Border
@@ -95,11 +183,17 @@ public partial class SettingsWindow : Window
                 CornerRadius = new CornerRadius(13),
                 BorderThickness = new Thickness(2),
                 BorderBrush = Brushes.Transparent,
-                Margin = new Thickness(0, 0, 5, 4),
-                Padding = new Thickness(2),
+                Margin = new Thickness(0, 0, 6, 4),
+                Padding = new Thickness(1),
             };
             var dot = new Ellipse
             {
+                Width = 18,
+                Height = 18,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                StrokeThickness = 1,
+                Stroke = new SolidColorBrush(Color.FromArgb(64, 255, 255, 255)),
                 Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString($"#FF{preset.DarkHex}")!),
             };
             var btn = new Button
@@ -107,18 +201,39 @@ public partial class SettingsWindow : Window
                 Width = 20,
                 Height = 20,
                 Padding = new Thickness(0),
-                BorderThickness = new Thickness(0),
                 Background = Brushes.Transparent,
                 Cursor = Cursors.Hand,
+                FocusVisualStyle = null,
+                Template = swatchTemplate,
                 Tag = preset.Id,
-                ToolTip = preset.Id,
-                Content = new Grid { Children = { dot } },
+                ToolTip = Strings.Get($"Accent_{preset.Id}", _settings.Language),
+                Content = dot,
             };
             btn.Click += (_, _) => ApplyAccent(preset.Id);
             ring.Child = btn;
             AccentSwatchesPanel.Children.Add(ring);
             _swatchControls.Add((preset.Id, btn, ring));
         }
+    }
+
+    private static ControlTemplate CreateSwatchButtonTemplate()
+    {
+        var template = new ControlTemplate(typeof(Button));
+        var root = new FrameworkElementFactory(typeof(Grid));
+        root.Name = "swatchHost";
+        root.SetValue(BackgroundProperty, Brushes.Transparent);
+
+        var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+        cp.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        cp.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        root.AppendChild(cp);
+        template.VisualTree = root;
+
+        var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(OpacityProperty, 0.82, "swatchHost"));
+        template.Triggers.Add(hover);
+
+        return template;
     }
 
     private void ApplyGeometry()
@@ -128,12 +243,7 @@ public partial class SettingsWindow : Window
         {
             Left = l;
             Top = t;
-        }
-        else
-        {
-            var area = SystemParameters.WorkArea;
-            Left = Math.Max(area.Left + 24, (area.Width - Width) * 0.5);
-            Top = Math.Max(area.Top + 40, (area.Height - Height) * 0.5);
+            _hasPositioned = true;
         }
     }
 
@@ -147,6 +257,50 @@ public partial class SettingsWindow : Window
     {
         _settings = updated.Clamp();
         SettingsChanged?.Invoke(_settings);
+    }
+
+    private void PopulateMapLabelModes()
+    {
+        string lang = _settings.Language;
+        _syncing = true;
+        try
+        {
+            MapLabelModeCombo.Items.Clear();
+            MapLabelModeCombo.Items.Add(new ComboBoxItem { Tag = "smart", Content = Strings.Get("MapModeSmart", lang) });
+            MapLabelModeCombo.Items.Add(new ComboBoxItem { Tag = "nearest_per_name", Content = Strings.Get("MapModeNearest", lang) });
+            MapLabelModeCombo.Items.Add(new ComboBoxItem { Tag = "compact_all", Content = Strings.Get("MapModeCompact", lang) });
+            SelectMapLabelModeItem(_settings.MiniMapLabelMode);
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private void SelectMapLabelModeItem(string mode)
+    {
+        foreach (var obj in MapLabelModeCombo.Items)
+        {
+            if (obj is ComboBoxItem item && string.Equals(item.Tag as string, mode, StringComparison.OrdinalIgnoreCase))
+            {
+                MapLabelModeCombo.SelectedItem = item;
+                return;
+            }
+        }
+        if (MapLabelModeCombo.Items.Count > 0)
+            MapLabelModeCombo.SelectedIndex = 0;
+    }
+
+    private SolidColorBrush GetSwatchBrush(bool isLight, ThemePalettes.AccentPreset preset)
+    {
+        var key = (isLight, preset.Id);
+        if (_swatchBrushCache.TryGetValue(key, out var cached))
+            return cached;
+        string hex = isLight ? preset.LightHex : preset.DarkHex;
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString($"#FF{hex}")!);
+        brush.Freeze();
+        _swatchBrushCache[key] = brush;
+        return brush;
     }
 
     private void SyncControlsFromSettings()
@@ -170,27 +324,40 @@ public partial class SettingsWindow : Window
             ChkAdaptiveRefresh.IsChecked = _settings.AdaptiveRefresh;
             ChkBackgroundCache.IsChecked = _settings.BackgroundCacheEnabled;
 
-            BtnMapModeSmart.IsChecked = _settings.MiniMapLabelMode == "smart";
-            BtnMapModeNearest.IsChecked = _settings.MiniMapLabelMode == "nearest_per_name";
-            BtnMapModeCompact.IsChecked = _settings.MiniMapLabelMode == "compact_all";
-
-            MapFontSlider.Value = _settings.MiniMapLabelFontSize;
-            MapFontText.Text = _settings.MiniMapLabelFontSize.ToString("0.0", CultureInfo.InvariantCulture);
+            SelectMapLabelModeItem(_settings.MiniMapLabelMode);
+            MapFontSizeSlider.Value = _settings.MiniMapLabelFontSize;
+            MapFontSizeText.Text = _settings.MiniMapLabelFontSize.ToString("0.#", CultureInfo.InvariantCulture);
 
             bool isLight = _settings.Theme == "Light";
-            var accentBrush = UiHelpers.TryBrush("AccentBrush", Colors.Gold);
-            foreach (var (id, btn, ring) in _swatchControls)
+            bool themeOrAccentChanged = _appliedIsLight != isLight ||
+                                        !string.Equals(_appliedAccent, _settings.AccentColor, StringComparison.OrdinalIgnoreCase) ||
+                                        !string.Equals(_appliedLanguage, _settings.Language, StringComparison.Ordinal);
+            if (themeOrAccentChanged)
             {
-                var preset = ThemePalettes.AccentPresets.First(p => p.Id == id);
-                string hex = isLight ? preset.LightHex : preset.DarkHex;
-                if (btn.Content is Grid g && g.Children[0] is Ellipse el)
-                    el.Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString($"#FF{hex}")!);
+                _appliedIsLight = isLight;
+                _appliedAccent = _settings.AccentColor;
+                var accentBrush = UiHelpers.TryBrush("AccentBrush", Colors.Gold);
+                var ringStroke = isLight ? _lightRingStroke : _darkRingStroke;
+                foreach (var (id, btn, ring) in _swatchControls)
+                {
+                    var preset = ThemePalettes.AccentPresets.First(p => p.Id == id);
+                    if (btn.Content is Ellipse el)
+                    {
+                        el.Fill = GetSwatchBrush(isLight, preset);
+                        el.Stroke = ringStroke;
+                    }
+                    btn.ToolTip = Strings.Get($"Accent_{id}", _settings.Language);
 
-                bool active = string.Equals(_settings.AccentColor, id, StringComparison.OrdinalIgnoreCase);
-                ring.BorderBrush = active ? accentBrush : Brushes.Transparent;
+                    bool active = string.Equals(_settings.AccentColor, id, StringComparison.OrdinalIgnoreCase);
+                    ring.BorderBrush = active ? accentBrush : Brushes.Transparent;
+                }
             }
 
-            CustomHexBox.Text = _settings.AccentColor.StartsWith('#') ? _settings.AccentColor : string.Empty;
+            if (!CustomHexBox.IsKeyboardFocused)
+            {
+                CustomHexBox.ClearValue(Border.BorderBrushProperty);
+                CustomHexBox.Text = _settings.AccentColor.StartsWith('#') ? _settings.AccentColor : string.Empty;
+            }
         }
         finally
         {
@@ -201,6 +368,8 @@ public partial class SettingsWindow : Window
     private void ApplyLocalization()
     {
         string lang = _settings.Language;
+        _appliedLanguage = lang;
+        Title = Strings.Get("SettingsTitle", lang);
         TitleText.Text = Strings.Get("SettingsTitle", lang);
         BtnClose.ToolTip = Strings.Get("TipCloseWindow", lang);
 
@@ -215,16 +384,15 @@ public partial class SettingsWindow : Window
         LblOpacity.Text = Strings.Get("Opacity", lang);
         ChkShowDonate.Content = Strings.Get("ChkShowDonate", lang);
 
-        LblSecMiniMap.Text = Strings.Get("SecMiniMap", lang);
-        LblMapLabelMode.Text = Strings.Get("LblMapLabelMode", lang);
-        BtnMapModeSmart.Content = Strings.Get("MapModeSmart", lang);
-        BtnMapModeNearest.Content = Strings.Get("MapModeNearest", lang);
-        BtnMapModeCompact.Content = Strings.Get("MapModeCompact", lang);
-        LblMapFontSize.Text = Strings.Get("LblMapFontSize", lang);
+        foreach (var (id, btn, _) in _swatchControls)
+            btn.ToolTip = Strings.Get($"Accent_{id}", lang);
+
+        LblSecMemory.Text = Strings.Get("SecConnectionPerf", lang);
         ChkPauseCollapsed.Content = Strings.Get("ChkPauseCollapsed", lang);
         ChkAdaptiveRefresh.Content = Strings.Get("ChkAdaptiveRefresh", lang);
-
-        LblSecMemory.Text = Strings.Get("SecMemory", lang);
+        LblMapLabelMode.Text = Strings.Get("LblMapLabelMode", lang);
+        LblMapFontSize.Text = Strings.Get("LblMapFontSize", lang);
+        PopulateMapLabelModes();
         BtnManualRelocate.Content = Strings.Get("TrayRelocate", lang);
 
         LblSecCache.Text = Strings.Get("SecCache", lang);
@@ -285,34 +453,33 @@ public partial class SettingsWindow : Window
             timeStr);
     }
 
-    private void OnCacheUpdated()
+    private void OnCacheUpdatedDetailed(CacheUpdateEvent _)
     {
-        if (!Dispatcher.CheckAccess())
+        if (_allowClose) return;
+        Dispatcher.BeginInvoke(() =>
         {
-            Dispatcher.BeginInvoke(RefreshCacheStatsText);
-            return;
-        }
-        RefreshCacheStatsText();
+            if (_allowClose || !IsVisible) return;
+            _statsDebounceTimer.Stop();
+            _statsDebounceTimer.Start();
+        });
     }
 
     private void OnSyncProgressChanged(CacheSyncProgress p)
     {
+        if (_allowClose) return;
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.BeginInvoke(() => OnSyncProgressChanged(p));
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (!_allowClose) OnSyncProgressChanged(p);
+            });
             return;
         }
 
         bool running = p.IsRunning;
+        SetSyncButtonsEnabled(!running);
         SyncProgressBar.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         BtnSyncCancel.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
-        BtnSyncAll.IsEnabled = !running;
-        BtnSyncZone.IsEnabled = !running;
-        BtnSyncEpic.IsEnabled = !running;
-        BtnSyncRace.IsEnabled = !running;
-        BtnSyncBis.IsEnabled = !running;
-        BtnSyncWiki.IsEnabled = !running;
-        BtnClearCache.IsEnabled = !running;
 
         if (running)
         {
@@ -328,6 +495,11 @@ public partial class SettingsWindow : Window
     {
         if (e.OriginalSource is DependencyObject dep && UiHelpers.HasAncestor<ButtonBase>(dep))
             return;
+        if (e.ClickCount >= 2)
+        {
+            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+            return;
+        }
         if (e.LeftButton == MouseButtonState.Pressed)
         {
             try { DragMove(); }
@@ -364,6 +536,17 @@ public partial class SettingsWindow : Window
 
     private void BtnApplyHex_Click(object sender, RoutedEventArgs e) => ApplyCustomHex();
 
+    private void SetSyncButtonsEnabled(bool enabled)
+    {
+        BtnSyncAll.IsEnabled = enabled;
+        BtnSyncZone.IsEnabled = enabled;
+        BtnSyncEpic.IsEnabled = enabled;
+        BtnSyncRace.IsEnabled = enabled;
+        BtnSyncBis.IsEnabled = enabled;
+        BtnSyncWiki.IsEnabled = enabled;
+        BtnClearCache.IsEnabled = enabled;
+    }
+
     private void CustomHexBox_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)
@@ -372,16 +555,45 @@ public partial class SettingsWindow : Window
             OverlayFocusBehavior.ReturnFocusToGame(_latestSnapshot?.GameWindowHandle ?? IntPtr.Zero);
             e.Handled = true;
         }
+        else if (e.Key == Key.Escape)
+        {
+            CustomHexBox.ClearValue(Border.BorderBrushProperty);
+            OverlayFocusBehavior.ReturnFocusToGame(_latestSnapshot?.GameWindowHandle ?? IntPtr.Zero);
+            e.Handled = true;
+        }
     }
 
     private void ApplyCustomHex()
     {
         string raw = CustomHexBox.Text.Trim();
-        if (string.IsNullOrEmpty(raw)) return;
+        if (string.IsNullOrEmpty(raw))
+        {
+            CustomHexBox.ClearValue(Border.BorderBrushProperty);
+            return;
+        }
         string normalized = ThemePalettes.NormalizeAccentName(raw);
         if (normalized == "Default" && !raw.Equals("Default", StringComparison.OrdinalIgnoreCase))
+        {
+            CustomHexBox.BorderBrush = UiHelpers.TryBrush("DangerBrush", Colors.IndianRed);
             return;
+        }
+        CustomHexBox.ClearValue(Border.BorderBrushProperty);
         ApplyAccent(normalized);
+    }
+
+    private void MapLabelModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || _syncing) return;
+        if (MapLabelModeCombo.SelectedItem is ComboBoxItem { Tag: string mode })
+            EmitSettings(_settings with { MiniMapLabelMode = mode });
+    }
+
+    private void MapFontSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!IsLoaded || _syncing || MapFontSizeText is null) return;
+        double val = Math.Round(e.NewValue * 2.0) / 2.0;
+        MapFontSizeText.Text = val.ToString("0.#", CultureInfo.InvariantCulture);
+        EmitSettings(_settings with { MiniMapLabelFontSize = val });
     }
 
     private void OpacitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -390,23 +602,6 @@ public partial class SettingsWindow : Window
         double val = Math.Round(e.NewValue, 2);
         OpacityPctText.Text = $"{Math.Round(val * 100):0}%";
         EmitSettings(_settings with { BackgroundOpacity = val });
-    }
-
-    private void MapFontSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (!IsLoaded || _syncing || MapFontText is null) return;
-        double val = Math.Round(e.NewValue, 1);
-        MapFontText.Text = val.ToString("0.0", CultureInfo.InvariantCulture);
-        EmitSettings(_settings with { MiniMapLabelFontSize = val });
-    }
-
-    private void BtnMapLabelMode_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is ToggleButton { Tag: string mode })
-        {
-            EmitSettings(_settings with { MiniMapLabelMode = mode });
-            SyncControlsFromSettings();
-        }
     }
 
     private void ChkOption_Changed(object sender, RoutedEventArgs e)
@@ -441,14 +636,42 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        _ = Task.Run(() => _syncService.SyncManualAsync(scope, currentZone));
+        SetSyncButtonsEnabled(false);
+        BtnSyncCancel.Visibility = Visibility.Visible;
+        SyncProgressBar.Visibility = Visibility.Visible;
+        SyncProgressBar.IsIndeterminate = true;
+        SyncStatusText.Text = Strings.Get("SyncStarting", _settings.Language);
+
+        _ = Task.Run(async () =>
+        {
+            bool started = await _syncService.SyncManualAsync(scope, currentZone).ConfigureAwait(false);
+            if (!started && !_allowClose)
+            {
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (_allowClose) return;
+                    if (!_syncService.IsManualSyncRunning)
+                    {
+                        SetSyncButtonsEnabled(true);
+                        BtnSyncCancel.Visibility = Visibility.Collapsed;
+                        SyncProgressBar.Visibility = Visibility.Collapsed;
+                    }
+                    SyncStatusText.Text = Strings.Get("SyncAlreadyRunning", _settings.Language);
+                });
+            }
+        });
     }
 
     private void BtnSyncCancel_Click(object sender, RoutedEventArgs e) => _syncService.CancelManualSync();
 
     private void BtnClearCache_Click(object sender, RoutedEventArgs e)
     {
-        _syncService.CancelManualSync();
+        if (_syncService.IsManualSyncRunning)
+        {
+            _syncService.CancelManualSync();
+            SyncStatusText.Text = Strings.Get("SyncAlreadyRunning", _settings.Language);
+            return;
+        }
         _cacheStore.ClearAll();
         SyncStatusText.Text = Strings.Get("SyncCacheCleared", _settings.Language);
     }

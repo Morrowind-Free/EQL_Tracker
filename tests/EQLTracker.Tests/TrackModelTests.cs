@@ -229,4 +229,36 @@ public sealed class TrackModelTests
         Assert.Equal(1, tracked.Count);
         Assert.Null(tracked.Entries[0].Annotations);
     }
+
+    [Fact]
+    public void TrackSet_MatchesLeadingHashAndEnglishArticlesWithoutPartialMatches()
+    {
+        var tracked = new TrackSet();
+        Assert.True(tracked.AddEntry("Kahaptra Z`Taj", TrackMatchMode.Exact));
+        Assert.True(tracked.AddEntry("Spiroc Lord", TrackMatchMode.Exact));
+        Assert.True(tracked.AddEntry("a lion", TrackMatchMode.Exact));
+
+        Assert.True(tracked.Matches("Kahaptra Z`Taj", "#Kahaptra_Z`Taj00"));
+        Assert.True(tracked.Matches("The Spiroc Lord", "The_Spiroc_Lord00"));
+        Assert.True(tracked.Matches("a lion", "a_lion03"));
+        Assert.False(tracked.Matches("a lioness", "a_lioness00"));
+    }
+
+    [Fact]
+    public void TrackEntry_PrimaryKindPrefersNonManual_AndAnnotationEqualityComparesItems()
+    {
+        var tracked = new TrackSet();
+        Assert.True(tracked.AddEntry("Trakanon", TrackMatchMode.Exact));
+        var epicAnn = new TrackAnnotation("epic:BRD-29", TrackAnnotationKind.Epic, "BRD", "Epic", "Trakanon", ["Strings"]);
+        Assert.True(tracked.AddOrMergeAnnotation("Trakanon", TrackMatchMode.Exact, epicAnn));
+        Assert.Equal(TrackAnnotationKind.Epic, tracked.Entries[0].PrimaryKind);
+
+        // Value-equal annotation with new list instance returns false
+        var sameAnn = new TrackAnnotation("epic:BRD-29", TrackAnnotationKind.Epic, "BRD", "Epic", "Trakanon", new List<string> { "Strings" });
+        Assert.False(tracked.AddOrMergeAnnotation("Trakanon", TrackMatchMode.Exact, sameAnn));
+
+        // Changed ItemWikiTitles content returns true
+        var updatedAnn = new TrackAnnotation("epic:BRD-29", TrackAnnotationKind.Epic, "BRD", "Epic", "Trakanon", ["Strings", "Tooth"]);
+        Assert.True(tracked.AddOrMergeAnnotation("Trakanon", TrackMatchMode.Exact, updatedAnn));
+    }
 }

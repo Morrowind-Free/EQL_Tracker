@@ -23,8 +23,92 @@ public static partial class EpicQuestParser
     [GeneratedRegex(@"<[^>]+>")]
     private static partial Regex HtmlTagRegex();
 
-    [GeneratedRegex(@"[Pp]laceholder\s+is\s+(?:an?\s+|the\s+)?([A-Za-z0-9'`'\-\s]+?)(?:[.,;]|$)")]
+    [GeneratedRegex(@"(?:[Pp]laceholder\s+(?:is|may be)\s+|PH\s*(?:is|:)\s*)(?:an?\s+|the\s+)?([A-Za-z0-9'`'\-\s]+?)(?:\s+or\s+|[.,;(\[{]|$)")]
     private static partial Regex PlaceholderRegex();
+
+    private static readonly Dictionary<string, string> CityNpcSubZones = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Kaladim: South (kaladima) vs North (kaladimb)
+        ["Founy Jestands"] = "kaladimb",
+        ["Kinlo Strongarm"] = "kaladimb",
+        ["Usbak the Old"] = "kaladimb",
+        ["Jark"] = "kaladimb",
+        ["Nella Stonebraids"] = "kaladimb",
+
+        // Felwithe: North (felwithea) vs South (felwitheb)
+        ["Niola Impholder"] = "felwitheb",
+        ["Farios Elianos"] = "felwitheb",
+        ["Joren Nobleheart"] = "felwitheb",
+        ["Merchant Nora"] = "felwithea",
+        ["Elia the Pure"] = "felwithea",
+        ["Challice"] = "felwithea",
+
+        // Neriak: Foreign Quarter (neriaka) / Commons (neriakb) / Third Gate (neriakc)
+        ["Verina Tomb"] = "neriakc",
+        ["Tani N'Mar"] = "neriakc",
+        ["Tani N`Mar"] = "neriakc",
+        ["Rysva To'Biath"] = "neriakb",
+        ["Rysva To`Biath"] = "neriakb",
+
+        // Erudin: City (erudnext) vs Palace (erudnint)
+        ["Mairee Silentone"] = "erudnint",
+        ["Stofo Olan"] = "erudnext",
+        ["Tomekeeper Danl"] = "erudnext",
+        ["Tiam Khonsir"] = "erudnext",
+        ["Reklon Gnallen"] = "erudnext",
+        ["Camin"] = "erudnext",
+
+        // Cabilis: West (cabwest) vs East (cabeast)
+        ["Vessel Drozlin"] = "cabeast",
+        ["Librarian Zimor"] = "cabeast",
+
+        // Qeynos: South (qeynos) vs North (qeynos2)
+        ["Lashun Novashine"] = "qeynos2",
+        ["Belious Naliedin"] = "qeynos",
+    };
+
+    public static ZoneIdentity DisambiguateMultiPartZone(string rawZone, string rawText, string targetNpc, ZoneIdentity initial)
+    {
+        string zKey = initial.BaseZoneKey;
+        if (zKey is not ("kaladima" or "kaladimb" or "felwithea" or "felwitheb" or
+            "neriaka" or "neriakb" or "neriakc" or "erudnext" or "erudnint" or
+            "cabwest" or "cabeast" or "qeynos" or "qeynos2" or
+            "freportn" or "freportw" or "freporte"))
+        {
+            return initial;
+        }
+
+        string? resolvedKey = null;
+        if (!string.IsNullOrWhiteSpace(targetNpc) && CityNpcSubZones.TryGetValue(targetNpc.Trim(), out string? mapped))
+            resolvedKey = mapped;
+
+        if (resolvedKey is null)
+        {
+            string hay = $"{rawZone} {rawText}";
+            resolvedKey = zKey switch
+            {
+                "kaladima" or "kaladimb" when hay.Contains("north", StringComparison.OrdinalIgnoreCase) => "kaladimb",
+                "kaladima" or "kaladimb" when hay.Contains("south", StringComparison.OrdinalIgnoreCase) => "kaladima",
+                "felwithea" or "felwitheb" when hay.Contains("south", StringComparison.OrdinalIgnoreCase) => "felwitheb",
+                "felwithea" or "felwitheb" when hay.Contains("north", StringComparison.OrdinalIgnoreCase) => "felwithea",
+                "neriaka" or "neriakb" or "neriakc" when hay.Contains("third gate", StringComparison.OrdinalIgnoreCase) || hay.Contains("3rd gate", StringComparison.OrdinalIgnoreCase) => "neriakc",
+                "neriaka" or "neriakb" or "neriakc" when hay.Contains("commons", StringComparison.OrdinalIgnoreCase) || hay.Contains("blind fish", StringComparison.OrdinalIgnoreCase) => "neriakb",
+                "erudnext" or "erudnint" when hay.Contains("palace", StringComparison.OrdinalIgnoreCase) => "erudnint",
+                "cabwest" or "cabeast" when hay.Contains("east", StringComparison.OrdinalIgnoreCase) || hay.Contains("shaman guild", StringComparison.OrdinalIgnoreCase) => "cabeast",
+                "qeynos" or "qeynos2" when hay.Contains("north qeynos", StringComparison.OrdinalIgnoreCase) => "qeynos2",
+                "qeynos" or "qeynos2" when hay.Contains("south qeynos", StringComparison.OrdinalIgnoreCase) => "qeynos",
+                "freportn" or "freportw" or "freporte" when hay.Contains("north freeport", StringComparison.OrdinalIgnoreCase) => "freportn",
+                "freportn" or "freportw" or "freporte" when hay.Contains("west freeport", StringComparison.OrdinalIgnoreCase) => "freportw",
+                "freportn" or "freportw" or "freporte" when hay.Contains("east freeport", StringComparison.OrdinalIgnoreCase) => "freporte",
+                _ => null,
+            };
+        }
+
+        if (resolvedKey is not null && ZoneAliasRegistry.TryGetByBaseKey(resolvedKey, out var exact))
+            return exact;
+
+        return initial;
+    }
 
     public static IReadOnlyList<EpicStepTarget> ParseHtml(string html)
     {
@@ -65,21 +149,21 @@ public static partial class EpicQuestParser
                 arrSource = Regex.Replace(
                     arrSource,
                     @"\.\.\.shared\([""'](?:DRU|RNG)[""']\)",
-                    expandedShared);
+                    _ => expandedShared);
             }
 
             var reader = new JsValueReader(arrSource);
             if (reader.ReadValue() is not List<object?> zoneList)
                 continue;
 
+            var seenIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (var zObj in zoneList)
             {
                 if (zObj is not List<object?> zPair || zPair.Count < 2) continue;
                 string rawZone = zPair[0]?.ToString() ?? string.Empty;
                 if (zPair[1] is not List<object?> stepList) continue;
 
-                ZoneAliasRegistry.TryResolveByText(rawZone, out var zoneId);
-                string cleanZoneName = string.IsNullOrWhiteSpace(zoneId.CanonicalName) ? rawZone : zoneId.CanonicalName;
+                ZoneAliasRegistry.TryResolveByText(rawZone, out var baseZoneId);
 
                 foreach (var sObj in stepList)
                 {
@@ -89,10 +173,18 @@ public static partial class EpicQuestParser
                     var opts = stepTuple.Count > 2 ? stepTuple[2] as Dictionary<string, object?> : null;
 
                     var parsed = BuildStepTarget(
-                        clsCode, clsName, rawZone, cleanZoneName, zoneId,
+                        clsCode, clsName, rawZone, baseZoneId,
                         stepNum, rawText, opts, wikiNameMap, noPageSet);
                     if (parsed is not null)
+                    {
+                        string uniqueId = parsed.Id;
+                        int dup = 2;
+                        while (!seenIds.Add(uniqueId))
+                            uniqueId = $"{parsed.Id}-{dup++}";
+                        if (uniqueId != parsed.Id)
+                            parsed = parsed with { Id = uniqueId };
                         results.Add(parsed);
+                    }
 
                     // Also extract explicit Placeholder mob hint if present in note
                     if (parsed is not null && !string.IsNullOrEmpty(parsed.Note))
@@ -126,8 +218,7 @@ public static partial class EpicQuestParser
         string clsCode,
         string clsName,
         string rawZone,
-        string cleanZoneName,
-        ZoneIdentity zoneId,
+        ZoneIdentity baseZoneId,
         int stepNum,
         string rawText,
         Dictionary<string, object?>? opts,
@@ -141,18 +232,26 @@ public static partial class EpicQuestParser
 
         bool isRaidOpt = opts is not null && opts.TryGetValue("r", out var rVal) && IsTruthy(rVal);
         bool isRaid = isRaidOpt ||
-                      zoneId.Mode == ZoneInstanceMode.Raid ||
+                      baseZoneId.Mode == ZoneInstanceMode.Raid ||
                       rawText.StartsWith("Raid:", StringComparison.OrdinalIgnoreCase) ||
                       rawText.Contains("raid voidling", StringComparison.OrdinalIgnoreCase) ||
                       rawText.Contains("raid-instance", StringComparison.OrdinalIgnoreCase) ||
                       rawZone.Contains("Plane of ", StringComparison.OrdinalIgnoreCase);
 
         var npcs = new List<string>();
+        string? firstNpcWikiCandidate = null;
         foreach (Match m in NpcBracketRegex().Matches(rawText))
         {
-            string n = m.Groups[1].Value.Trim();
-            if (!string.IsNullOrEmpty(n) && !npcs.Contains(n, StringComparer.OrdinalIgnoreCase))
-                npcs.Add(n);
+            string rawBracket = m.Groups[1].Value.Trim();
+            int pipe = rawBracket.IndexOf('|');
+            string left = pipe >= 0 ? rawBracket[..pipe] : rawBracket;
+            string? right = pipe >= 0 ? rawBracket[(pipe + 1)..] : null;
+            var (_, trackNpc, wikiCand) = NpcNameSanitizer.ResolveEpicBracketName(left, right);
+            if (!string.IsNullOrEmpty(trackNpc) && !npcs.Contains(trackNpc, StringComparer.OrdinalIgnoreCase))
+            {
+                npcs.Add(trackNpc);
+                firstNpcWikiCandidate ??= wikiCand;
+            }
         }
 
         var items = new List<string>();
@@ -220,7 +319,12 @@ public static partial class EpicQuestParser
             kind = QuestTargetKind.Combine;
         }
 
-        string? npcWiki = string.IsNullOrEmpty(targetNpc) ? null : ResolveWikiTitle(targetNpc, wikiNameMap, noPageSet);
+        string? npcWiki = string.IsNullOrEmpty(targetNpc)
+            ? null
+            : ResolveWikiTitle(firstNpcWikiCandidate ?? targetNpc, wikiNameMap, noPageSet);
+
+        var zoneId = DisambiguateMultiPartZone(rawZone, rawText, targetNpc, baseZoneId);
+        string cleanZoneName = string.IsNullOrWhiteSpace(zoneId.CanonicalName) ? rawZone : zoneId.CanonicalName;
 
         return new EpicStepTarget(
             Id: $"{clsCode}-{stepNum}",
@@ -254,9 +358,8 @@ public static partial class EpicQuestParser
 
     private static string CleanMarkup(string raw)
     {
-        string s = raw.Replace("[", string.Empty, StringComparison.Ordinal)
-                      .Replace("]", string.Empty, StringComparison.Ordinal);
-        s = ItemBraceRegex().Replace(s, m => m.Groups[1].Value.Split('|')[0]);
+        string s = NpcBracketRegex().Replace(raw, m => m.Groups[1].Value.Split('|')[0].Trim());
+        s = ItemBraceRegex().Replace(s, m => m.Groups[1].Value.Split('|')[0].Trim());
         return CleanHtml(s);
     }
 
@@ -362,14 +465,52 @@ public static partial class EpicQuestParser
 
     private static string ExpandSharedForClass(string sharedInner, bool isRanger)
     {
-        // Replace ternary expressions used in shared(e):
+        // Replace ternary expressions used in shared(e) outside quotes/comments:
         // a?52:57, a?"What action should I take?":"I will take action", n:a?"...":"...", etc.
         var sb = new StringBuilder(sharedInner.Length);
+        char quote = '\0';
         int i = 0;
         while (i < sharedInner.Length)
         {
+            char c = sharedInner[i];
+            if (quote != '\0')
+            {
+                sb.Append(c);
+                if (c == '\\' && i + 1 < sharedInner.Length)
+                {
+                    sb.Append(sharedInner[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                if (c == quote) quote = '\0';
+                i++;
+                continue;
+            }
+            if (c == '/' && i + 1 < sharedInner.Length && sharedInner[i + 1] == '/')
+            {
+                int nl = sharedInner.IndexOf('\n', i + 2);
+                int end = nl >= 0 ? nl + 1 : sharedInner.Length;
+                sb.Append(sharedInner, i, end - i);
+                i = end;
+                continue;
+            }
+            if (c == '/' && i + 1 < sharedInner.Length && sharedInner[i + 1] == '*')
+            {
+                int close = sharedInner.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                int end = close >= 0 ? close + 2 : sharedInner.Length;
+                sb.Append(sharedInner, i, end - i);
+                i = end;
+                continue;
+            }
+            if (c is '"' or '\'')
+            {
+                quote = c;
+                sb.Append(c);
+                i++;
+                continue;
+            }
             if (i + 2 < sharedInner.Length &&
-                sharedInner[i] == 'a' &&
+                c == 'a' &&
                 sharedInner[i + 1] == '?' &&
                 (i == 0 || !char.IsLetterOrDigit(sharedInner[i - 1])))
             {
@@ -386,7 +527,7 @@ public static partial class EpicQuestParser
                     continue;
                 }
             }
-            sb.Append(sharedInner[i]);
+            sb.Append(c);
             i++;
         }
         return sb.ToString();
@@ -452,6 +593,20 @@ public static partial class EpicQuestParser
                 continue;
             }
             if (c is '"' or '\'') { quote = c; continue; }
+            if (c == '/' && i + 1 < s.Length && s[i + 1] == '/')
+            {
+                int nl = s.IndexOf('\n', i + 2);
+                if (nl < 0) break;
+                i = nl;
+                continue;
+            }
+            if (c == '/' && i + 1 < s.Length && s[i + 1] == '*')
+            {
+                int commentEnd = s.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                if (commentEnd < 0) break;
+                i = commentEnd + 1;
+                continue;
+            }
             if (c == open) depth++;
             else if (c == close)
             {
@@ -488,7 +643,9 @@ public static partial class EpicQuestParser
             while (_pos < src.Length)
             {
                 SkipWs();
-                if (_pos < src.Length && src[_pos] == '}') { _pos++; break; }
+                if (_pos >= src.Length) break;
+                if (src[_pos] == '}') { _pos++; break; }
+                int before = _pos;
                 string key = src[_pos] is '"' or '\'' ? ReadString() : ReadKeyIdent();
                 SkipWs();
                 if (_pos < src.Length && src[_pos] == ':') _pos++;
@@ -497,6 +654,7 @@ public static partial class EpicQuestParser
                     dict[key] = val;
                 SkipWs();
                 if (_pos < src.Length && src[_pos] == ',') _pos++;
+                else if (_pos == before) _pos++;
             }
             return dict;
         }
@@ -508,11 +666,14 @@ public static partial class EpicQuestParser
             while (_pos < src.Length)
             {
                 SkipWs();
-                if (_pos < src.Length && src[_pos] == ']') { _pos++; break; }
-                if (_pos < src.Length && src[_pos] == ',') { _pos++; list.Add(null); continue; }
+                if (_pos >= src.Length) break;
+                if (src[_pos] == ']') { _pos++; break; }
+                if (src[_pos] == ',') { _pos++; list.Add(null); continue; }
+                int before = _pos;
                 list.Add(ReadValue());
                 SkipWs();
                 if (_pos < src.Length && src[_pos] == ',') _pos++;
+                else if (_pos == before) _pos++;
             }
             return list;
         }

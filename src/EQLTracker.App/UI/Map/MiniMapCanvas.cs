@@ -124,18 +124,20 @@ public sealed class MiniMapCanvas : FrameworkElement
             return;
 
         bool zoneChanged = !string.Equals(_mapData?.ZoneFile, data?.ZoneFile, StringComparison.OrdinalIgnoreCase);
+        bool packChanged = !string.Equals(_mapData?.PackName, data?.PackName, StringComparison.OrdinalIgnoreCase);
         bool themeChanged = _isLightTheme != isLightTheme;
         _mapData = data;
         _isLightTheme = isLightTheme;
         _accentColorKey = accentColorKey;
         if (zoneChanged)
         {
-            if (_hasPlayer)
+            if (_hasPlayer && float.IsFinite(_playerX) && float.IsFinite(_playerY))
             {
                 _centerMapX = -_playerX;
                 _centerMapY = -_playerY;
             }
-            else if (data is not null)
+            else if (data is not null && float.IsFinite(data.MinX) && float.IsFinite(data.MaxX) &&
+                     float.IsFinite(data.MinY) && float.IsFinite(data.MaxY))
             {
                 _centerMapX = (data.MinX + data.MaxX) * 0.5;
                 _centerMapY = (data.MinY + data.MaxY) * 0.5;
@@ -146,8 +148,10 @@ public sealed class MiniMapCanvas : FrameworkElement
                 _centerMapY = 0;
             }
         }
-        if (zoneChanged || themeChanged)
+        if (zoneChanged || packChanged || themeChanged)
             RebuildLineBuckets();
+        if (zoneChanged || packChanged || themeChanged || data is null)
+            _cachedMapLabels.Clear();
         _labelsDirty = true;
         _mapDirty = true;
         _overlayDirty = true;
@@ -161,15 +165,17 @@ public sealed class MiniMapCanvas : FrameworkElement
         bool autoCenter, double zoom,
         string labelMode = "smart", double labelFontSize = 10.0)
     {
+        bool validPlayer = hasPlayer && float.IsFinite(playerY) && float.IsFinite(playerX);
+        double safeHeading = double.IsFinite(heading) ? heading : 0.0;
         double clampedZoom = Math.Clamp(double.IsFinite(zoom) ? zoom : 1.0, 0.2, 20.0);
-        double nextCenterX = _centerMapX;
-        double nextCenterY = _centerMapY;
-        if (autoCenter && hasPlayer)
+        double nextCenterX = double.IsFinite(_centerMapX) ? _centerMapX : 0.0;
+        double nextCenterY = double.IsFinite(_centerMapY) ? _centerMapY : 0.0;
+        if (autoCenter && validPlayer)
         {
             nextCenterX = -playerX;
             nextCenterY = -playerY;
         }
-        else if (_mapData is not null && nextCenterX == 0 && nextCenterY == 0 && !hasPlayer)
+        else if (_mapData is not null && nextCenterX == 0 && nextCenterY == 0 && !validPlayer)
         {
             nextCenterX = (_mapData.MinX + _mapData.MaxX) * 0.5;
             nextCenterY = (_mapData.MinY + _mapData.MaxY) * 0.5;
@@ -188,10 +194,10 @@ public sealed class MiniMapCanvas : FrameworkElement
 
         bool overlayDirty = mapDirty ||
                             _overlayDirty ||
-                            _renderedHasPlayer != hasPlayer ||
-                            (hasPlayer && (Math.Abs(playerY - _renderedPlayerY) >= 0.25f ||
-                                           Math.Abs(playerX - _renderedPlayerX) >= 0.25f ||
-                                           Math.Abs(DirectionMath.HeadingDelta(_renderedHeading, heading)) >= 1.0)) ||
+                            _renderedHasPlayer != validPlayer ||
+                            (validPlayer && (Math.Abs(playerY - _renderedPlayerY) >= 0.25f ||
+                                             Math.Abs(playerX - _renderedPlayerX) >= 0.25f ||
+                                             Math.Abs(DirectionMath.HeadingDelta(_renderedHeading, safeHeading)) >= 1.0)) ||
                             !string.Equals(_renderedNameMode, nameMode, StringComparison.Ordinal) ||
                             _renderedShowAllSpawns != showAllSpawns ||
                             !string.Equals(_renderedLabelMode, labelMode, StringComparison.Ordinal) ||
@@ -199,10 +205,10 @@ public sealed class MiniMapCanvas : FrameworkElement
                             hitsChanged ||
                             spawnsChanged;
 
-        _hasPlayer = hasPlayer;
-        _playerY = playerY;
-        _playerX = playerX;
-        _playerHeading = heading;
+        _hasPlayer = validPlayer;
+        _playerY = validPlayer ? playerY : 0f;
+        _playerX = validPlayer ? playerX : 0f;
+        _playerHeading = safeHeading;
         _rows = rows;
         _hits = hits;
         _nameMode = nameMode;
@@ -252,6 +258,10 @@ public sealed class MiniMapCanvas : FrameworkElement
 
     private Point MapToScreen(double mapX, double mapY)
     {
+        if (!double.IsFinite(mapX) || !double.IsFinite(mapY) ||
+            !double.IsFinite(_centerMapX) || !double.IsFinite(_centerMapY))
+            return new Point(ActualWidth * 0.5, ActualHeight * 0.5);
+
         double s = BaseScale * _zoom;
         double sx = ActualWidth * 0.5 + (mapX - _centerMapX) * s;
         double sy = ActualHeight * 0.5 + (mapY - _centerMapY) * s;
@@ -720,10 +730,12 @@ public sealed class MiniMapCanvas : FrameworkElement
                 Trimming = TextTrimming.CharacterEllipsis,
             };
 
+        double ax = double.IsFinite(anchor.X) ? anchor.X : ActualWidth * 0.5;
+        double ay = double.IsFinite(anchor.Y) ? anchor.Y : ActualHeight * 0.5;
         double boxW = Math.Max(ftTitle.Width, ftSub?.Width ?? 0) + 12;
         double boxH = ftTitle.Height + (ftSub is not null ? ftSub.Height + 3 : 0) + 6;
-        double px = Math.Clamp(anchor.X + 10, 2, Math.Max(2, ActualWidth - boxW - 2));
-        double py = Math.Clamp(anchor.Y - boxH - 6, 2, Math.Max(2, ActualHeight - boxH - 2));
+        double px = Math.Clamp(ax + 10, 2, Math.Max(2, ActualWidth - boxW - 2));
+        double py = Math.Clamp(ay - boxH - 6, 2, Math.Max(2, ActualHeight - boxH - 2));
 
         dc.DrawRoundedRectangle(_pillBgBrush, _ringPen, new Rect(px, py, boxW, boxH), 4, 4);
         dc.DrawText(ftTitle, new Point(px + 6, py + 3));
@@ -782,6 +794,9 @@ public sealed class MiniMapCanvas : FrameworkElement
         _leaderPen = lPen;
     }
 
+    private static int SafeRoundInt(double value) =>
+        double.IsFinite(value) ? (int)Math.Clamp(Math.Round(value), int.MinValue + 1, int.MaxValue - 1) : int.MinValue;
+
     private bool HitsFingerprintChanged(IReadOnlyList<TrackedHit> hits)
     {
         if (hits.Count != _renderedHitFingerprint.Length)
@@ -791,9 +806,9 @@ public sealed class MiniMapCanvas : FrameworkElement
             var h = hits[i];
             var prev = _renderedHitFingerprint[i];
             if (h.SpawnId != prev.Id ||
-                (int)Math.Round(h.Y * 4.0) != prev.YQ ||
-                (int)Math.Round(h.X * 4.0) != prev.XQ ||
-                (int)Math.Round(h.Distance) != prev.DistInt)
+                SafeRoundInt(h.Y * 4.0) != prev.YQ ||
+                SafeRoundInt(h.X * 4.0) != prev.XQ ||
+                SafeRoundInt(h.Distance) != prev.DistInt)
             {
                 return true;
             }
@@ -810,8 +825,8 @@ public sealed class MiniMapCanvas : FrameworkElement
             var r = rows[i];
             var prev = _renderedSpawnFingerprint[i];
             if (r.SpawnId != prev.Id ||
-                (int)Math.Round(r.Y) != prev.YQ ||
-                (int)Math.Round(r.X) != prev.XQ)
+                SafeRoundInt(r.Y) != prev.YQ ||
+                SafeRoundInt(r.X) != prev.XQ)
             {
                 return true;
             }
@@ -831,7 +846,7 @@ public sealed class MiniMapCanvas : FrameworkElement
             for (int i = 0; i < _hits.Count; i++)
             {
                 var h = _hits[i];
-                arr[i] = (h.SpawnId, (int)Math.Round(h.Y * 4.0), (int)Math.Round(h.X * 4.0), (int)Math.Round(h.Distance));
+                arr[i] = (h.SpawnId, SafeRoundInt(h.Y * 4.0), SafeRoundInt(h.X * 4.0), SafeRoundInt(h.Distance));
             }
             _renderedHitFingerprint = arr;
         }
@@ -846,7 +861,7 @@ public sealed class MiniMapCanvas : FrameworkElement
             for (int i = 0; i < _rows.Count; i++)
             {
                 var r = _rows[i];
-                arr[i] = (r.SpawnId, (int)Math.Round(r.Y), (int)Math.Round(r.X));
+                arr[i] = (r.SpawnId, SafeRoundInt(r.Y), SafeRoundInt(r.X));
             }
             _renderedSpawnFingerprint = arr;
         }

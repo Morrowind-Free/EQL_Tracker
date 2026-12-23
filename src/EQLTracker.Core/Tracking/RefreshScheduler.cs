@@ -26,7 +26,7 @@ public static class RefreshScheduler
 {
     public static RefreshMode ResolveMode(UiPresenceState presence, bool hasTrackedTargets, bool soundEnabled)
     {
-        if (presence.MainWindowExpanded)
+        if (presence.MainWindowVisible && presence.MainWindowExpanded)
             return RefreshMode.Full;
 
         if (presence.MiniMapVisible)
