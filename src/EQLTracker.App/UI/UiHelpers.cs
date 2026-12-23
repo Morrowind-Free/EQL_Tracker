@@ -28,12 +28,12 @@ internal static class UiHelpers
         if (!double.IsFinite(left) || !double.IsFinite(top)) return false;
         try
         {
+            var (sx, sy) = GetSystemDpiScale();
             var screens = WinForms.Screen.AllScreens;
             if (screens.Length > 0)
             {
                 foreach (var screen in screens)
                 {
-                    var (sx, sy) = GetMonitorDpiScale(screen, 1.0, 1.0);
                     double sl = screen.WorkingArea.Left / sx;
                     double st = screen.WorkingArea.Top / sy;
                     double sr = screen.WorkingArea.Right / sx;
@@ -87,14 +87,8 @@ internal static class UiHelpers
         double ph = popup.Height > 0 ? popup.Height : (popup.ActualHeight > 0 ? popup.ActualHeight : 420);
 
         ScreenRect ownerRect;
-        double dpiScaleX = 1.0;
-        double dpiScaleY = 1.0;
-
         if (owner is not null)
         {
-            var dpi = VisualTreeHelper.GetDpi(owner);
-            dpiScaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
-            dpiScaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
             double ow = owner.ActualWidth > 0 ? owner.ActualWidth : owner.Width;
             double oh = owner.ActualHeight > 0 ? owner.ActualHeight : owner.Height;
             ownerRect = new ScreenRect(owner.Left, owner.Top, ow, oh);
@@ -108,9 +102,9 @@ internal static class UiHelpers
         var workAreas = new List<ScreenRect>();
         try
         {
+            var (sx, sy) = GetSystemDpiScale(owner);
             foreach (var screen in WinForms.Screen.AllScreens)
             {
-                var (sx, sy) = GetMonitorDpiScale(screen, dpiScaleX, dpiScaleY);
                 var r = screen.WorkingArea;
                 workAreas.Add(new ScreenRect(
                     r.Left / sx,
@@ -146,11 +140,14 @@ internal static class UiHelpers
         popup.Top = top;
     }
 
-    private const uint MonitorDefaultToNearest = 2;
+    private const uint MonitorDefaultToPrimary = 1;
     private const int MdtEffectiveDpi = 0;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint { public int X; public int Y; }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForSystem();
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromPoint(NativePoint pt, uint dwFlags);
@@ -158,17 +155,33 @@ internal static class UiHelpers
     [DllImport("shcore.dll")]
     private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
 
-    private static (double ScaleX, double ScaleY) GetMonitorDpiScale(WinForms.Screen screen, double fallbackX, double fallbackY)
+    private static (double ScaleX, double ScaleY) GetSystemDpiScale(Window? referenceWindow = null)
     {
         try
         {
-            var bounds = screen.Bounds;
-            var center = new NativePoint { X = bounds.Left + bounds.Width / 2, Y = bounds.Top + bounds.Height / 2 };
-            IntPtr hmon = MonitorFromPoint(center, MonitorDefaultToNearest);
+            if (referenceWindow is not null &&
+                PresentationSource.FromVisual(referenceWindow)?.CompositionTarget is { } target)
+            {
+                var m = target.TransformFromDevice;
+                if (m.M11 > 0 && m.M22 > 0)
+                    return (1.0 / m.M11, 1.0 / m.M22);
+            }
+            uint sysDpi = GetDpiForSystem();
+            if (sysDpi > 0)
+            {
+                double s = sysDpi / 96.0;
+                return (s, s);
+            }
+        }
+        catch { }
+
+        try
+        {
+            IntPtr hmon = MonitorFromPoint(new NativePoint { X = 0, Y = 0 }, MonitorDefaultToPrimary);
             if (hmon != IntPtr.Zero && GetDpiForMonitor(hmon, MdtEffectiveDpi, out uint dx, out uint dy) == 0 && dx > 0 && dy > 0)
                 return (dx / 96.0, dy / 96.0);
         }
         catch { }
-        return (fallbackX > 0 ? fallbackX : 1.0, fallbackY > 0 ? fallbackY : 1.0);
+        return (1.0, 1.0);
     }
 }

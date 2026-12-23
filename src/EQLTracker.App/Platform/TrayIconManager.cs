@@ -66,6 +66,7 @@ public sealed class TrayIconManager : IDisposable
 
     public void UpdateLanguage(string lang)
     {
+        if (_disposed) return;
         _showItem.Text = Strings.Get("TrayShow", lang);
         _miniMapItem.Text = Strings.Get("TrayMiniMap", lang);
         _themeItem.Text = Strings.Get("TrayTheme", lang);

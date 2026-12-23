@@ -168,6 +168,13 @@ public static class WindowPlacementMath
             roundedLeft = Math.Floor(bestArea.Right - bestRect.Width);
         if (bestRect.Height <= bestArea.Height && roundedTop + bestRect.Height > bestArea.Bottom)
             roundedTop = Math.Floor(bestArea.Bottom - bestRect.Height);
+
+        double maxLeft = Math.Max(bestArea.Left, bestArea.Right - bestRect.Width);
+        double maxTop = Math.Max(bestArea.Top, bestArea.Bottom - bestRect.Height);
+        if (roundedLeft < bestArea.Left || roundedLeft > maxLeft)
+            roundedLeft = Math.Clamp(bestRect.Left, bestArea.Left, maxLeft);
+        if (roundedTop < bestArea.Top || roundedTop > maxTop)
+            roundedTop = Math.Clamp(bestRect.Top, bestArea.Top, maxTop);
         return (roundedLeft, roundedTop);
     }
 

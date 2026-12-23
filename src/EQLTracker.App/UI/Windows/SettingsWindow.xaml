@@ -98,6 +98,7 @@
                                 <TextBlock x:Name="LblOpacity" Grid.Column="0" Text="透明度" FontSize="11.5"
                                            Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                 <Slider x:Name="OpacitySlider" Grid.Column="1" Minimum="0.35" Maximum="0.98"
+                                        TickFrequency="0.01" IsSnapToTickEnabled="True"
                                         SmallChange="0.02" LargeChange="0.08" ValueChanged="OpacitySlider_ValueChanged" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="OpacityPctText" Grid.Column="2" Text="88%" FontSize="11.5"
                                            TextAlignment="Right" VerticalAlignment="Center"/>
@@ -118,18 +119,16 @@
                                        Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,6"/>
                             <TextBlock x:Name="MemoryInfoText" Text="状态: 等待连接" FontSize="11.5"
                                        Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                            <DockPanel LastChildFill="False" Margin="0,0,0,6">
-                                <Button x:Name="BtnManualRelocate" DockPanel.Dock="Left" Style="{StaticResource AccentBtn}" Height="26"
-                                        Content="手动刷新内存定位" Click="BtnManualRelocate_Click"/>
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <CheckBox x:Name="ChkAdaptiveRefresh" Content="自适应刷新率" FontSize="11.5"
-                                              Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,10,0"
-                                              Checked="ChkOption_Changed" Unchecked="ChkOption_Changed"/>
-                                    <CheckBox x:Name="ChkPauseCollapsed" Content="收起时暂停刷新" FontSize="11.5"
-                                              Foreground="{DynamicResource TextPrimaryBrush}"
-                                              Checked="ChkOption_Changed" Unchecked="ChkOption_Changed"/>
-                                </StackPanel>
-                            </DockPanel>
+                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                <Button x:Name="BtnManualRelocate" Style="{StaticResource AccentBtn}" Height="26"
+                                        Margin="0,0,10,4" Content="手动刷新内存定位" Click="BtnManualRelocate_Click"/>
+                                <CheckBox x:Name="ChkAdaptiveRefresh" Content="自适应刷新率" FontSize="11.5"
+                                          Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,10,4" VerticalAlignment="Center"
+                                          Checked="ChkOption_Changed" Unchecked="ChkOption_Changed"/>
+                                <CheckBox x:Name="ChkPauseCollapsed" Content="收起时暂停刷新" FontSize="11.5"
+                                          Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4" VerticalAlignment="Center"
+                                          Checked="ChkOption_Changed" Unchecked="ChkOption_Changed"/>
+                            </WrapPanel>
                             <Grid Margin="0,2,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
@@ -145,6 +144,7 @@
                                 <TextBlock x:Name="LblMapFontSize" Grid.Column="2" Text="字号" FontSize="11"
                                            Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                 <Slider x:Name="MapFontSizeSlider" Grid.Column="3" Minimum="8.5" Maximum="12.0"
+                                        TickFrequency="0.5" IsSnapToTickEnabled="True"
                                         SmallChange="0.5" LargeChange="1.0" ValueChanged="MapFontSizeSlider_ValueChanged" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="MapFontSizeText" Grid.Column="4" Text="10" FontSize="11"
                                            TextAlignment="Right" VerticalAlignment="Center"/>

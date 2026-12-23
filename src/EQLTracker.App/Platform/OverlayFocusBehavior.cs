@@ -25,9 +25,9 @@ public static class OverlayFocusBehavior
     private const uint SwpNomove = 0x0002;
     private const uint SwpNosize = 0x0001;
     private const uint SwpNozorder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
     private const uint SwpFramechanged = 0x0020;
 
-    private const int MaActivate = 1;
     private const int MaNoActivate = 3;
 
     public static void Attach(Window window)
@@ -49,7 +49,7 @@ public static class OverlayFocusBehavior
             if (updatedStyle != style)
             {
                 SetWindowLongPtrCompat(hwnd, GwlStyle, updatedStyle);
-                SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpNozorder | SwpFramechanged);
+                SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpNozorder | SwpNoActivate | SwpFramechanged);
             }
 
             var source = HwndSource.FromHwnd(hwnd);
@@ -75,7 +75,7 @@ public static class OverlayFocusBehavior
                 Point pt = window.PointFromScreen(screenPt);
                 var hit = VisualTreeHelper.HitTest(window, pt)?.VisualHit;
                 if (IsTextEntryElement(hit))
-                    return new IntPtr(MaActivate);
+                    return IntPtr.Zero;
 
                 handled = true;
                 return new IntPtr(MaNoActivate);

@@ -17,8 +17,11 @@ public static partial class EpicQuestParser
     [GeneratedRegex(@"\{([^}]+)\}")]
     private static partial Regex ItemBraceRegex();
 
-    [GeneratedRegex(@"\((?:about\s+)?(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:[^)]*)\)")]
+    [GeneratedRegex(@"\((?:about\s+)?([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)(?:[^)]*)\)")]
     private static partial Regex CoordsRegex();
+
+    [GeneratedRegex(@"\b(north|south|east|west)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex CardinalWordRegex();
 
     [GeneratedRegex(@"<[^>]+>")]
     private static partial Regex HtmlTagRegex();
@@ -84,22 +87,47 @@ public static partial class EpicQuestParser
 
         if (resolvedKey is null)
         {
-            string hay = $"{rawZone} {rawText}";
+            // First check if rawZone itself already names an explicit sub-zone
             resolvedKey = zKey switch
             {
-                "kaladima" or "kaladimb" when hay.Contains("north", StringComparison.OrdinalIgnoreCase) => "kaladimb",
-                "kaladima" or "kaladimb" when hay.Contains("south", StringComparison.OrdinalIgnoreCase) => "kaladima",
-                "felwithea" or "felwitheb" when hay.Contains("south", StringComparison.OrdinalIgnoreCase) => "felwitheb",
-                "felwithea" or "felwitheb" when hay.Contains("north", StringComparison.OrdinalIgnoreCase) => "felwithea",
-                "neriaka" or "neriakb" or "neriakc" when hay.Contains("third gate", StringComparison.OrdinalIgnoreCase) || hay.Contains("3rd gate", StringComparison.OrdinalIgnoreCase) => "neriakc",
-                "neriaka" or "neriakb" or "neriakc" when hay.Contains("commons", StringComparison.OrdinalIgnoreCase) || hay.Contains("blind fish", StringComparison.OrdinalIgnoreCase) => "neriakb",
-                "erudnext" or "erudnint" when hay.Contains("palace", StringComparison.OrdinalIgnoreCase) => "erudnint",
-                "cabwest" or "cabeast" when hay.Contains("east", StringComparison.OrdinalIgnoreCase) || hay.Contains("shaman guild", StringComparison.OrdinalIgnoreCase) => "cabeast",
-                "qeynos" or "qeynos2" when hay.Contains("north qeynos", StringComparison.OrdinalIgnoreCase) => "qeynos2",
-                "qeynos" or "qeynos2" when hay.Contains("south qeynos", StringComparison.OrdinalIgnoreCase) => "qeynos",
-                "freportn" or "freportw" or "freporte" when hay.Contains("north freeport", StringComparison.OrdinalIgnoreCase) => "freportn",
-                "freportn" or "freportw" or "freporte" when hay.Contains("west freeport", StringComparison.OrdinalIgnoreCase) => "freportw",
-                "freportn" or "freportw" or "freporte" when hay.Contains("east freeport", StringComparison.OrdinalIgnoreCase) => "freporte",
+                "kaladima" or "kaladimb" when rawZone.Contains("north", StringComparison.OrdinalIgnoreCase) => "kaladimb",
+                "kaladima" or "kaladimb" when rawZone.Contains("south", StringComparison.OrdinalIgnoreCase) => "kaladima",
+                "felwithea" or "felwitheb" when rawZone.Contains("south", StringComparison.OrdinalIgnoreCase) => "felwitheb",
+                "felwithea" or "felwitheb" when rawZone.Contains("north", StringComparison.OrdinalIgnoreCase) => "felwithea",
+                "neriaka" or "neriakb" or "neriakc" when rawZone.Contains("third", StringComparison.OrdinalIgnoreCase) || rawZone.Contains("3rd", StringComparison.OrdinalIgnoreCase) => "neriakc",
+                "neriaka" or "neriakb" or "neriakc" when rawZone.Contains("commons", StringComparison.OrdinalIgnoreCase) => "neriakb",
+                "erudnext" or "erudnint" when rawZone.Contains("palace", StringComparison.OrdinalIgnoreCase) => "erudnint",
+                "cabwest" or "cabeast" when rawZone.Contains("east", StringComparison.OrdinalIgnoreCase) => "cabeast",
+                "cabwest" or "cabeast" when rawZone.Contains("west", StringComparison.OrdinalIgnoreCase) => "cabwest",
+                "qeynos" or "qeynos2" when rawZone.Contains("north qeynos", StringComparison.OrdinalIgnoreCase) => "qeynos2",
+                "qeynos" or "qeynos2" when rawZone.Contains("south qeynos", StringComparison.OrdinalIgnoreCase) => "qeynos",
+                "freportn" or "freportw" or "freporte" when rawZone.Contains("north freeport", StringComparison.OrdinalIgnoreCase) => "freportn",
+                "freportn" or "freportw" or "freporte" when rawZone.Contains("west freeport", StringComparison.OrdinalIgnoreCase) => "freportw",
+                "freportn" or "freportw" or "freporte" when rawZone.Contains("east freeport", StringComparison.OrdinalIgnoreCase) => "freporte",
+                _ => null,
+            };
+        }
+
+        if (resolvedKey is null)
+        {
+            bool hasNorth = HasCardinalWord(rawText, "north");
+            bool hasSouth = HasCardinalWord(rawText, "south");
+            bool hasEast = HasCardinalWord(rawText, "east");
+            resolvedKey = zKey switch
+            {
+                "kaladima" or "kaladimb" when hasNorth && !hasSouth => "kaladimb",
+                "kaladima" or "kaladimb" when hasSouth && !hasNorth => "kaladima",
+                "felwithea" or "felwitheb" when hasSouth && !hasNorth => "felwitheb",
+                "felwithea" or "felwitheb" when hasNorth && !hasSouth => "felwithea",
+                "neriaka" or "neriakb" or "neriakc" when rawText.Contains("third gate", StringComparison.OrdinalIgnoreCase) || rawText.Contains("3rd gate", StringComparison.OrdinalIgnoreCase) => "neriakc",
+                "neriaka" or "neriakb" or "neriakc" when rawText.Contains("commons", StringComparison.OrdinalIgnoreCase) || rawText.Contains("blind fish", StringComparison.OrdinalIgnoreCase) => "neriakb",
+                "erudnext" or "erudnint" when rawText.Contains("palace", StringComparison.OrdinalIgnoreCase) => "erudnint",
+                "cabwest" or "cabeast" when hasEast || rawText.Contains("shaman guild", StringComparison.OrdinalIgnoreCase) => "cabeast",
+                "qeynos" or "qeynos2" when rawText.Contains("north qeynos", StringComparison.OrdinalIgnoreCase) => "qeynos2",
+                "qeynos" or "qeynos2" when rawText.Contains("south qeynos", StringComparison.OrdinalIgnoreCase) => "qeynos",
+                "freportn" or "freportw" or "freporte" when rawText.Contains("north freeport", StringComparison.OrdinalIgnoreCase) => "freportn",
+                "freportn" or "freportw" or "freporte" when rawText.Contains("west freeport", StringComparison.OrdinalIgnoreCase) => "freportw",
+                "freportn" or "freportw" or "freporte" when rawText.Contains("east freeport", StringComparison.OrdinalIgnoreCase) => "freporte",
                 _ => null,
             };
         }
@@ -108,6 +136,17 @@ public static partial class EpicQuestParser
             return exact;
 
         return initial;
+    }
+
+    private static bool HasCardinalWord(string text, string word)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        foreach (Match m in CardinalWordRegex().Matches(text))
+        {
+            if (string.Equals(m.Value, word, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     public static IReadOnlyList<EpicStepTarget> ParseHtml(string html)
@@ -739,8 +778,31 @@ public static partial class EpicQuestParser
 
         private void SkipWs()
         {
-            while (_pos < src.Length && char.IsWhiteSpace(src[_pos]))
-                _pos++;
+            while (_pos < src.Length)
+            {
+                char c = src[_pos];
+                if (char.IsWhiteSpace(c))
+                {
+                    _pos++;
+                    continue;
+                }
+                if (c == '/' && _pos + 1 < src.Length)
+                {
+                    if (src[_pos + 1] == '/')
+                    {
+                        int nl = src.IndexOf('\n', _pos + 2);
+                        _pos = nl >= 0 ? nl + 1 : src.Length;
+                        continue;
+                    }
+                    if (src[_pos + 1] == '*')
+                    {
+                        int close = src.IndexOf("*/", _pos + 2, StringComparison.Ordinal);
+                        _pos = close >= 0 ? close + 2 : src.Length;
+                        continue;
+                    }
+                }
+                break;
+            }
         }
     }
 }

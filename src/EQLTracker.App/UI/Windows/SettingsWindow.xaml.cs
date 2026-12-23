@@ -26,11 +26,14 @@ public partial class SettingsWindow : Window
     private readonly SolidColorBrush _lightRingStroke;
     private readonly SolidColorBrush _darkRingStroke;
     private readonly DispatcherTimer _statsDebounceTimer;
+    private readonly DispatcherTimer _geometryTimer;
+    private readonly DispatcherTimer _opacityThrottleTimer;
 
     private AppSettings _settings;
     private TrackerUiSnapshot? _latestSnapshot;
     private bool _syncing;
-    private bool _hasPositioned;
+    private bool _geometryDirty;
+    private double? _pendingOpacity;
     private volatile bool _allowClose;
     private string _appliedLanguage = string.Empty;
     private bool _appliedIsLight;
@@ -67,6 +70,12 @@ public partial class SettingsWindow : Window
             if (IsVisible) RefreshCacheStatsText();
         };
 
+        _geometryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _geometryTimer.Tick += (_, _) => FlushPendingGeometry();
+
+        _opacityThrottleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        _opacityThrottleTimer.Tick += (_, _) => FlushPendingOpacity();
+
         _cacheStore.CacheUpdatedDetailed += OnCacheUpdatedDetailed;
         _syncService.ProgressChanged += OnSyncProgressChanged;
 
@@ -76,7 +85,7 @@ public partial class SettingsWindow : Window
         RefreshCacheStatsText();
         RefreshMemoryInfoText();
 
-        LocationChanged += (_, _) => SavePosition();
+        LocationChanged += (_, _) => ScheduleGeometrySave();
         Closing += OnWindowClosing;
     }
 
@@ -133,9 +142,8 @@ public partial class SettingsWindow : Window
     public void ShowNear(Window owner, IEnumerable<Window>? otherOpenWindows = null)
     {
         Topmost = _settings.Topmost;
-        if (!_hasPositioned)
+        if (!IsVisible)
         {
-            _hasPositioned = true;
             _syncing = true;
             try
             {
@@ -144,7 +152,7 @@ public partial class SettingsWindow : Window
                     Left = l;
                     Top = t;
                 }
-                else
+                else if (!UiHelpers.IsOnAnyScreen(Left, Top) || double.IsNaN(Left) || double.IsNaN(Top))
                 {
                     UiHelpers.PlaceWindowWithoutOverlap(this, owner, otherOpenWindows);
                 }
@@ -163,6 +171,8 @@ public partial class SettingsWindow : Window
     {
         _allowClose = true;
         _statsDebounceTimer.Stop();
+        _geometryTimer.Stop();
+        _opacityThrottleTimer.Stop();
         _cacheStore.CacheUpdatedDetailed -= OnCacheUpdatedDetailed;
         _syncService.ProgressChanged -= OnSyncProgressChanged;
         Close();
@@ -243,8 +253,23 @@ public partial class SettingsWindow : Window
         {
             Left = l;
             Top = t;
-            _hasPositioned = true;
         }
+    }
+
+    private void ScheduleGeometrySave()
+    {
+        if (!IsLoaded || _syncing) return;
+        _geometryDirty = true;
+        _geometryTimer.Stop();
+        _geometryTimer.Start();
+    }
+
+    private void FlushPendingGeometry()
+    {
+        _geometryTimer.Stop();
+        if (!_geometryDirty) return;
+        _geometryDirty = false;
+        SavePosition();
     }
 
     private void SavePosition()
@@ -593,6 +618,7 @@ public partial class SettingsWindow : Window
         if (!IsLoaded || _syncing || MapFontSizeText is null) return;
         double val = Math.Round(e.NewValue * 2.0) / 2.0;
         MapFontSizeText.Text = val.ToString("0.#", CultureInfo.InvariantCulture);
+        if (Math.Abs(val - _settings.MiniMapLabelFontSize) < 0.05) return;
         EmitSettings(_settings with { MiniMapLabelFontSize = val });
     }
 
@@ -601,7 +627,21 @@ public partial class SettingsWindow : Window
         if (!IsLoaded || _syncing || OpacityPctText is null) return;
         double val = Math.Round(e.NewValue, 2);
         OpacityPctText.Text = $"{Math.Round(val * 100):0}%";
-        EmitSettings(_settings with { BackgroundOpacity = val });
+        if (Math.Abs(val - (_pendingOpacity ?? _settings.BackgroundOpacity)) < 1e-4) return;
+        _pendingOpacity = val;
+        if (!_opacityThrottleTimer.IsEnabled)
+            _opacityThrottleTimer.Start();
+    }
+
+    private void FlushPendingOpacity()
+    {
+        _opacityThrottleTimer.Stop();
+        if (_pendingOpacity is double val)
+        {
+            _pendingOpacity = null;
+            if (Math.Abs(val - _settings.BackgroundOpacity) >= 1e-4)
+                EmitSettings(_settings with { BackgroundOpacity = val });
+        }
     }
 
     private void ChkOption_Changed(object sender, RoutedEventArgs e)
@@ -678,6 +718,8 @@ public partial class SettingsWindow : Window
 
     private void OnWindowClosing(object? sender, CancelEventArgs e)
     {
+        FlushPendingOpacity();
+        FlushPendingGeometry();
         if (!_allowClose)
         {
             e.Cancel = true;

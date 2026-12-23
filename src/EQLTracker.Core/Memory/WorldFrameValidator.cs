@@ -87,7 +87,7 @@ public static class WorldFrameValidator
         bool hasLevel = offsets.SpawnLevel is int lvlOff && lvlOff >= 0;
         if (hasLevel)
         {
-            if (self.Level > MaxReasonableLevel)
+            if (self.Level < 0 || self.Level > MaxReasonableLevel)
                 return new FrameIntegrityReport(FrameIntegrityKind.Corrupt, "Player level out of range");
 
             if (self.Level == 0 &&
@@ -113,15 +113,15 @@ public static class WorldFrameValidator
         // 5. Zone strings
         if (offsets.OffZone is int zOff && zOff > 0)
         {
-            if (!string.IsNullOrEmpty(world.ZoneName) && !IsValidZoneDisplayName(world.ZoneName))
+            if (!string.IsNullOrWhiteSpace(world.ZoneName) && !IsValidZoneDisplayName(world.ZoneName))
                 return new FrameIntegrityReport(FrameIntegrityKind.Corrupt, "ZoneName contains non-printable or invalid text");
 
-            if (!string.IsNullOrEmpty(world.ZoneFile) && !IsValidZoneFileToken(world.ZoneFile))
+            if (!string.IsNullOrWhiteSpace(world.ZoneFile) && !IsValidZoneFileToken(world.ZoneFile))
                 return new FrameIntegrityReport(FrameIntegrityKind.Corrupt, "ZoneFile contains invalid characters");
         }
 
         if (offsets.OffZoneFull is int zfOff && zfOff > 0 &&
-            !string.IsNullOrEmpty(world.HeldName) && !IsValidZoneDisplayName(world.HeldName))
+            !string.IsNullOrWhiteSpace(world.HeldName) && !IsValidZoneDisplayName(world.HeldName))
         {
             return new FrameIntegrityReport(FrameIntegrityKind.Corrupt, "HeldName contains non-printable or invalid text");
         }

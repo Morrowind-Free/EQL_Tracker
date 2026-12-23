@@ -203,6 +203,7 @@ internal static class Program
     {
         var win = new MiniMapWindow(settings)
         {
+            LoadMapsSynchronously = true,
             WindowStartupLocation = WindowStartupLocation.Manual,
             Left = -10000,
             Top = -10000,

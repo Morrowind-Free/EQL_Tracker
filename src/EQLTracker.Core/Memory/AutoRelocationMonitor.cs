@@ -37,14 +37,15 @@ public sealed class AutoRelocationMonitor
     public bool RecordCorruptFrame(long nowMs, string source, out bool skipSignatureNext)
     {
         _consecutiveCorrupt++;
-        _consecutiveIncomplete = 0;
-        return TryTriggerRelocation(nowMs, source, _consecutiveCorrupt >= CorruptFrameThreshold, out skipSignatureNext);
+        _consecutiveIncomplete++;
+        bool triggered = _consecutiveCorrupt >= CorruptFrameThreshold ||
+                         _consecutiveIncomplete >= IncompleteFrameThreshold;
+        return TryTriggerRelocation(nowMs, source, triggered, out skipSignatureNext);
     }
 
     public bool RecordIncompleteFrame(long nowMs, string source, out bool skipSignatureNext)
     {
         _consecutiveIncomplete++;
-        _consecutiveCorrupt = 0;
         return TryTriggerRelocation(nowMs, source, _consecutiveIncomplete >= IncompleteFrameThreshold, out skipSignatureNext);
     }
 

@@ -24,6 +24,9 @@ public static partial class RaceQuestParser
     [GeneratedRegex(@"<[^>]+>")]
     private static partial Regex HtmlTagRegex();
 
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex MultiSpaceRegex();
+
     private sealed record RaceSeedEntry(
         string IdSuffix,
         string RaceSlug,
@@ -80,7 +83,7 @@ public static partial class RaceQuestParser
 
         // Human / Half Elf (Freeport)
         new("1", "human-half-elf-freeport", "Human / Half Elf (Freeport)", "Ocean of Tears", "Cleonae Kalen", QuestTargetKind.Talk, "Buy 110 Kiola Nuts for Tumpy Tonics", "", "Kiola Nut"),
-        new("2", "human-half-elf-freeport", "Human / Half Elf (Freeport)", "South Kaladim", "Trumpy Irontoe", QuestTargetKind.Talk, "Trade 1 Kiola Nut + 2 Water Flasks for Tumpy Tonic (110x)", "", "Tumpy Tonic"),
+        new("2", "human-half-elf-freeport", "Human / Half Elf (Freeport)", "South Kaladim", "Tumpy Irontoe", QuestTargetKind.Talk, "Trade 1 Kiola Nut + 2 Water Flasks for Tumpy Tonic (110x)", "", "Tumpy Tonic"),
         new("3", "human-half-elf-freeport", "Human / Half Elf (Freeport)", "West Freeport", "Pandos Flintside", QuestTargetKind.Talk, "Deliver Muffins / tonics along Freeport route", "", "Muffin"),
 
         // Human / Half Elf (Qeynos)
@@ -139,6 +142,10 @@ public static partial class RaceQuestParser
     public static IReadOnlyList<RaceQuestTarget> BuildFromLivePages(IReadOnlyDictionary<string, string> htmlBySlug)
     {
         var results = new List<RaceQuestTarget>(Seeds.Count);
+        var snippetCache = new Dictionary<string, (string StepsText, string AppraisalText, string SingleZoneLoc, IReadOnlyList<(string Context, string Loc)> StepLocs)>(StringComparer.OrdinalIgnoreCase);
+        var zoneCountsBySlug = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var seed in Seeds)
+            zoneCountsBySlug[seed.RaceSlug] = zoneCountsBySlug.GetValueOrDefault(seed.RaceSlug) + 1;
 
         foreach (var seed in Seeds)
         {
@@ -149,13 +156,32 @@ public static partial class RaceQuestParser
 
             if (htmlBySlug.TryGetValue(seed.RaceSlug, out string? html) && !string.IsNullOrWhiteSpace(html))
             {
-                var (stepsText, appraisalText, locText) = ExtractPageSnippets(html);
-                if (!string.IsNullOrEmpty(appraisalText))
-                    routeNotes = appraisalText;
-                if (!string.IsNullOrEmpty(stepsText) && string.IsNullOrEmpty(routeNotes))
-                    routeNotes = stepsText.Length > 220 ? stepsText[..220] + "…" : stepsText;
-                if (string.IsNullOrEmpty(coords) && !string.IsNullOrEmpty(locText))
-                    coords = locText;
+                if (!snippetCache.TryGetValue(seed.RaceSlug, out var snippets))
+                {
+                    snippets = ExtractPageSnippets(html);
+                    snippetCache[seed.RaceSlug] = snippets;
+                }
+
+                if (!string.IsNullOrEmpty(snippets.AppraisalText))
+                    routeNotes = snippets.AppraisalText;
+                if (!string.IsNullOrEmpty(snippets.StepsText) && string.IsNullOrEmpty(routeNotes))
+                    routeNotes = snippets.StepsText.Length > 220 ? snippets.StepsText[..220] + "…" : snippets.StepsText;
+
+                if (string.IsNullOrEmpty(coords))
+                {
+                    // Match /loc from the route step mentioning this NPC/zone; only fall back to page-level /loc on single-step races
+                    foreach (var (ctx, stepLoc) in snippets.StepLocs)
+                    {
+                        if (ctx.Contains(seed.TargetNpc, StringComparison.OrdinalIgnoreCase) ||
+                            ctx.Contains(seed.ZoneName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            coords = stepLoc;
+                            break;
+                        }
+                    }
+                    if (string.IsNullOrEmpty(coords) && zoneCountsBySlug.GetValueOrDefault(seed.RaceSlug) == 1)
+                        coords = snippets.SingleZoneLoc;
+                }
             }
 
             results.Add(new RaceQuestTarget(
@@ -179,14 +205,20 @@ public static partial class RaceQuestParser
         return results;
     }
 
-    private static (string StepsText, string AppraisalText, string LocText) ExtractPageSnippets(string html)
+    private static (string StepsText, string AppraisalText, string SingleZoneLoc, IReadOnlyList<(string Context, string Loc)> StepLocs) ExtractPageSnippets(string html)
     {
         var stepTexts = new List<string>();
+        var stepLocs = new List<(string Context, string Loc)>();
         foreach (Match m in RouteStepRegex().Matches(html))
         {
             string t = CleanText(m.Groups[1].Value);
             if (!string.IsNullOrEmpty(t))
+            {
                 stepTexts.Add(t);
+                var stepLm = LocRegex().Match(t);
+                if (stepLm.Success)
+                    stepLocs.Add((t, $"{stepLm.Groups[1].Value}, {stepLm.Groups[2].Value}"));
+            }
         }
 
         string appraisal = string.Empty;
@@ -199,12 +231,12 @@ public static partial class RaceQuestParser
         if (lm.Success)
             loc = $"{lm.Groups[1].Value}, {lm.Groups[2].Value}";
 
-        return (string.Join(" ", stepTexts), appraisal, loc);
+        return (string.Join(" ", stepTexts), appraisal, loc, stepLocs);
     }
 
     private static string CleanText(string raw)
     {
         string noTags = HtmlTagRegex().Replace(raw, " ");
-        return Regex.Replace(WebUtility.HtmlDecode(noTags), @"\s+", " ").Trim();
+        return MultiSpaceRegex().Replace(WebUtility.HtmlDecode(noTags), " ").Trim();
     }
 }

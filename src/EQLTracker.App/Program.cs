@@ -6,6 +6,8 @@ namespace EQLTracker.App;
 
 public static class Program
 {
+    private static readonly object LogLock = new();
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -53,17 +55,20 @@ public static class Program
         string logPath = FileStorage.GetDefaultPath("error.log");
         try
         {
-            string? dir = Path.GetDirectoryName(logPath);
-            if (!string.IsNullOrEmpty(dir))
-                Directory.CreateDirectory(dir);
-            if (File.Exists(logPath) && new FileInfo(logPath).Length > maxLogBytes)
+            lock (LogLock)
             {
-                string prevPath = logPath + ".1";
-                File.Move(logPath, prevPath, overwrite: true);
+                string? dir = Path.GetDirectoryName(logPath);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+                if (File.Exists(logPath) && new FileInfo(logPath).Length > maxLogBytes)
+                {
+                    string prevPath = logPath + ".1";
+                    File.Move(logPath, prevPath, overwrite: true);
+                }
+                File.AppendAllText(
+                    logPath,
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {ex}\n{new string('-', 60)}\n");
             }
-            File.AppendAllText(
-                logPath,
-                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {ex}\n{new string('-', 60)}\n");
         }
         catch
         {

@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
+using System.Windows.Threading;
 using EQLTracker.App.Platform;
 using EQLTracker.Core.Config;
 using EQLTracker.Core.Localization;
@@ -16,18 +17,25 @@ namespace EQLTracker.App.UI.Map;
 public partial class MiniMapWindow : Window
 {
     private readonly EqMapLoader _mapLoader = new();
+    private readonly DispatcherTimer _geometryTimer;
     private AppSettings _settings;
     private TrackerUiSnapshot? _latestSnapshot;
     private bool _syncing;
     private bool _emittingSettings;
     private bool _allowClose;
+    private bool _geometryDirty;
     private string _appliedLanguage = string.Empty;
     private string _loadedGameDir = string.Empty;
     private string _loadedMapGameDir = string.Empty;
     private string _loadedZoneFile = string.Empty;
     private string _loadedMapZoneFile = string.Empty;
     private string _loadedPack = string.Empty;
+    private int _packLoadGen;
+    private int _mapLoadGen;
+    private bool _isMapLoading;
     private EqMapData? _currentMap;
+
+    internal bool LoadMapsSynchronously { get; set; }
 
     public event Action<AppSettings>? SettingsChanged;
     public event Action<SpawnRow>? SpawnToggled;
@@ -54,8 +62,11 @@ public partial class MiniMapWindow : Window
         SyncControls();
         ApplyLocalization();
 
-        LocationChanged += (_, _) => SaveGeometry();
-        SizeChanged += (_, _) => SaveGeometry();
+        _geometryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _geometryTimer.Tick += (_, _) => FlushPendingGeometry();
+
+        LocationChanged += (_, _) => ScheduleGeometrySave();
+        SizeChanged += (_, _) => ScheduleGeometrySave();
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible && _latestSnapshot is not null)
@@ -98,17 +109,45 @@ public partial class MiniMapWindow : Window
         if (!string.Equals(_loadedGameDir, snap.GameDir, StringComparison.OrdinalIgnoreCase))
         {
             _loadedGameDir = snap.GameDir;
-            _syncing = true;
-            try
+            int packGen = ++_packLoadGen;
+            string gameDir = _loadedGameDir;
+            if (LoadMapsSynchronously)
             {
-                var packs = EqMapLoader.DiscoverPacks(_loadedGameDir);
-                PackCombo.ItemsSource = packs;
-                PackCombo.SelectedItem = packs.FirstOrDefault(p => string.Equals(p, _settings.MiniMapPack, StringComparison.OrdinalIgnoreCase))
-                                         ?? packs[0];
+                _syncing = true;
+                try
+                {
+                    var packs = EqMapLoader.DiscoverPacks(gameDir);
+                    PackCombo.ItemsSource = packs;
+                    PackCombo.SelectedItem = packs.FirstOrDefault(p => string.Equals(p, _settings.MiniMapPack, StringComparison.OrdinalIgnoreCase))
+                                             ?? packs[0];
+                }
+                finally
+                {
+                    _syncing = false;
+                }
             }
-            finally
+            else
             {
-                _syncing = false;
+                _ = Task.Run(() => EqMapLoader.DiscoverPacks(gameDir)).ContinueWith(t =>
+                {
+                    if (t.IsFaulted || _allowClose) return;
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_allowClose || packGen != _packLoadGen) return;
+                        _syncing = true;
+                        try
+                        {
+                            var packs = t.Result;
+                            PackCombo.ItemsSource = packs;
+                            PackCombo.SelectedItem = packs.FirstOrDefault(p => string.Equals(p, _settings.MiniMapPack, StringComparison.OrdinalIgnoreCase))
+                                                     ?? packs[0];
+                        }
+                        finally
+                        {
+                            _syncing = false;
+                        }
+                    });
+                }, TaskScheduler.Default);
             }
         }
 
@@ -122,11 +161,63 @@ public partial class MiniMapWindow : Window
             _loadedZoneFile = snap.ZoneFile;
             _loadedMapZoneFile = snap.MapZoneFile;
             _loadedPack = effectivePack;
-            _currentMap = _mapLoader.LoadZone(snap.GameDir, _loadedPack, _loadedZoneFile, _loadedMapZoneFile);
+
+            if (LoadMapsSynchronously)
+            {
+                _mapLoadGen++;
+                _isMapLoading = false;
+                _currentMap = _mapLoader.LoadZone(snap.GameDir, effectivePack, snap.ZoneFile, snap.MapZoneFile);
+            }
+            else if (_mapLoader.TryGetCachedZone(snap.GameDir, effectivePack, snap.ZoneFile, snap.MapZoneFile, out var cachedMap))
+            {
+                _mapLoadGen++;
+                _isMapLoading = false;
+                _currentMap = cachedMap;
+            }
+            else
+            {
+                int mapGen = ++_mapLoadGen;
+                _isMapLoading = true;
+                _currentMap = null;
+                string gDir = snap.GameDir;
+                string pack = effectivePack;
+                string zf = snap.ZoneFile;
+                string mzf = snap.MapZoneFile;
+                _ = Task.Run(() => _mapLoader.LoadZone(gDir, pack, zf, mzf)).ContinueWith(t =>
+                {
+                    if (t.IsFaulted || _allowClose) return;
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_allowClose || mapGen != _mapLoadGen) return;
+                        _isMapLoading = false;
+                        _currentMap = t.Result;
+                        if (IsVisible && _latestSnapshot is { State: TrackerConnectionState.Connected } cur)
+                        {
+                            bool loadedHasMap = _currentMap is not null && !_currentMap.IsEmpty;
+                            UiHelpers.SetVisibilityIfChanged(NoMapText, loadedHasMap ? Visibility.Collapsed : Visibility.Visible);
+                            MapCanvas.SetMapData(_currentMap, _settings.Theme == "Light", _settings.AccentColor);
+                            MapCanvas.UpdateFrame(
+                                true,
+                                cur.PlayerY,
+                                cur.PlayerX,
+                                cur.Heading,
+                                cur.Rows,
+                                cur.Hits,
+                                _settings.NameMode,
+                                _settings.MiniMapShowLabels,
+                                _settings.MiniMapShowAllSpawns,
+                                _settings.MiniMapAutoCenter,
+                                _settings.MiniMapZoom,
+                                _settings.MiniMapLabelMode,
+                                _settings.MiniMapLabelFontSize);
+                        }
+                    });
+                }, TaskScheduler.Default);
+            }
         }
 
         bool hasMap = _currentMap is not null && !_currentMap.IsEmpty;
-        UiHelpers.SetVisibilityIfChanged(NoMapText, hasMap ? Visibility.Collapsed : Visibility.Visible);
+        UiHelpers.SetVisibilityIfChanged(NoMapText, (_isMapLoading || hasMap) ? Visibility.Collapsed : Visibility.Visible);
         MapCanvas.SetMapData(_currentMap, _settings.Theme == "Light", _settings.AccentColor);
         MapCanvas.UpdateFrame(
             true,
@@ -153,8 +244,23 @@ public partial class MiniMapWindow : Window
     public void ShowNear(Window owner, IEnumerable<Window>? otherOpenWindows = null)
     {
         Topmost = _settings.Topmost;
-        if (!(_settings.MiniMapLeft is double l && _settings.MiniMapTop is double t && UiHelpers.IsOnAnyScreen(l, t)))
-            UiHelpers.PlaceWindowWithoutOverlap(this, owner, otherOpenWindows);
+        _syncing = true;
+        try
+        {
+            if (_settings.MiniMapLeft is double l && _settings.MiniMapTop is double t && UiHelpers.IsOnAnyScreen(l, t))
+            {
+                Left = l;
+                Top = t;
+            }
+            else
+            {
+                UiHelpers.PlaceWindowWithoutOverlap(this, owner, otherOpenWindows);
+            }
+        }
+        finally
+        {
+            _syncing = false;
+        }
         OverlayFocusBehavior.SafeShow(this);
     }
 
@@ -181,6 +287,22 @@ public partial class MiniMapWindow : Window
         }
     }
 
+    private void ScheduleGeometrySave()
+    {
+        if (!IsLoaded || _syncing) return;
+        _geometryDirty = true;
+        _geometryTimer.Stop();
+        _geometryTimer.Start();
+    }
+
+    private void FlushPendingGeometry()
+    {
+        _geometryTimer.Stop();
+        if (!_geometryDirty) return;
+        _geometryDirty = false;
+        SaveGeometry();
+    }
+
     private void SaveGeometry()
     {
         if (!IsLoaded || _syncing) return;
@@ -195,6 +317,12 @@ public partial class MiniMapWindow : Window
             BtnAutoCenter.IsChecked = _settings.MiniMapAutoCenter;
             BtnLabels.IsChecked = _settings.MiniMapShowLabels;
             BtnAllSpawns.IsChecked = _settings.MiniMapShowAllSpawns;
+            if (PackCombo.ItemsSource is IEnumerable<string> packs)
+            {
+                string? matched = packs.FirstOrDefault(p => string.Equals(p, _settings.MiniMapPack, StringComparison.OrdinalIgnoreCase));
+                if (matched is not null && !Equals(PackCombo.SelectedItem, matched))
+                    PackCombo.SelectedItem = matched;
+            }
         }
         finally
         {
@@ -297,6 +425,7 @@ public partial class MiniMapWindow : Window
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
+        FlushPendingGeometry();
         if (!_allowClose)
         {
             e.Cancel = true;

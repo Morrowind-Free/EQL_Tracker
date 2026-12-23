@@ -29,6 +29,8 @@ public sealed class OffsetCache
             if (all.TryGetValue(build.Sha256, out var cached) &&
                 cached is not null &&
                 cached.Build is not null &&
+                !string.IsNullOrWhiteSpace(cached.Build.Sha256) &&
+                string.Equals(cached.Build.Sha256, build.Sha256, StringComparison.OrdinalIgnoreCase) &&
                 cached.SchemaVersion == MemoryOffsets.CurrentSchemaVersion &&
                 cached.Build.FileSize == build.FileSize &&
                 cached.IsSane())
@@ -59,6 +61,9 @@ public sealed class OffsetCache
 
     public void Invalidate(string sha256)
     {
+        if (string.IsNullOrWhiteSpace(sha256))
+            return;
+
         lock (_ioLock)
         {
             var all = LoadAll();

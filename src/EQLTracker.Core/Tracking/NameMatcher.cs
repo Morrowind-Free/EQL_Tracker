@@ -17,6 +17,10 @@ public static partial class NameMatcher
     {
         if (string.IsNullOrWhiteSpace(name)) return string.Empty;
 
+        // Fast-path: return the original string without allocating when it is already folded
+        if (IsAlreadyFolded(name))
+            return name;
+
         Span<char> buf = name.Length <= 128 ? stackalloc char[128] : new char[name.Length];
         int len = 0;
         bool pendingSpace = false;
@@ -40,6 +44,31 @@ public static partial class NameMatcher
         }
 
         return len == 0 ? string.Empty : new string(buf[..len]);
+    }
+
+    private static bool IsAlreadyFolded(string name)
+    {
+        int n = name.Length;
+        if (n == 0 || name[0] == ' ' || name[n - 1] == ' ')
+            return false;
+
+        bool prevSpace = false;
+        for (int i = 0; i < n; i++)
+        {
+            char ch = name[i];
+            if (ch == ' ')
+            {
+                if (prevSpace) return false;
+                prevSpace = true;
+                continue;
+            }
+            prevSpace = false;
+            if (ch == '_' || ch is '`' or '\u2019' or '\u2018' || char.IsWhiteSpace(ch) || char.IsUpper(ch))
+                return false;
+            if (ch > '\u007F' && char.ToLowerInvariant(ch) != ch)
+                return false;
+        }
+        return true;
     }
 
     /// <summary>

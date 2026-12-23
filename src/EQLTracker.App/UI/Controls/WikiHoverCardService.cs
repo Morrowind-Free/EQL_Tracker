@@ -70,8 +70,11 @@ public sealed class WikiHoverCardService : IDisposable
     private bool _pointerInsideCard;
     private bool _disposed;
 
+    private static readonly ControlTemplate SmallButtonTemplate = CreateSmallButtonTemplate();
+
     private sealed record PendingRequest(
         FrameworkElement Anchor,
+        object? ExpectedDataContext,
         string EntityName,
         string? WikiTitle,
         bool IsItem,
@@ -85,6 +88,14 @@ public sealed class WikiHoverCardService : IDisposable
         _syncService = syncService;
 
         _contentStack = new StackPanel { MaxWidth = 330 };
+        var shadow = new DropShadowEffect
+        {
+            BlurRadius = 12,
+            ShadowDepth = 2,
+            Opacity = 0.28,
+            Color = Colors.Black,
+        };
+        shadow.Freeze();
         _cardBorder = new Border
         {
             CornerRadius = new CornerRadius(10),
@@ -93,13 +104,7 @@ public sealed class WikiHoverCardService : IDisposable
             Margin = new Thickness(6),
             Child = _contentStack,
             SnapsToDevicePixels = true,
-            Effect = new DropShadowEffect
-            {
-                BlurRadius = 12,
-                ShadowDepth = 2,
-                Opacity = 0.28,
-                Color = Colors.Black,
-            },
+            Effect = shadow,
         };
         _popup = new Popup
         {
@@ -124,7 +129,11 @@ public sealed class WikiHoverCardService : IDisposable
         {
             _closeTimer.Stop();
             if (!_pointerInsideCard)
+            {
+                CancelActiveFetch();
+                _pending = null;
                 _popup.IsOpen = false;
+            }
         };
 
         _cardBorder.MouseEnter += (_, _) =>
@@ -156,7 +165,7 @@ public sealed class WikiHoverCardService : IDisposable
 
         _closeTimer.Stop();
         CancelActiveFetch();
-        _pending = new PendingRequest(anchor, name.Trim(), wikiTitle, false, activeAnnotations, zoneName, liveContext);
+        _pending = new PendingRequest(anchor, anchor.DataContext, name.Trim(), wikiTitle, false, activeAnnotations, zoneName, liveContext);
         _openTimer.Stop();
         _openTimer.Start();
     }
@@ -171,7 +180,8 @@ public sealed class WikiHoverCardService : IDisposable
     {
         if (_disposed || string.IsNullOrWhiteSpace(npcName)) return;
         _closeTimer.Stop();
-        _pending = new PendingRequest(anchor, npcName.Trim(), wikiTitle, false, activeAnnotations, zoneName, liveContext);
+        CancelActiveFetch();
+        _pending = new PendingRequest(anchor, anchor.DataContext, npcName.Trim(), wikiTitle, false, activeAnnotations, zoneName, liveContext);
         _openTimer.Stop();
         _openTimer.Start();
     }
@@ -184,7 +194,8 @@ public sealed class WikiHoverCardService : IDisposable
     {
         if (_disposed || string.IsNullOrWhiteSpace(itemName)) return;
         _closeTimer.Stop();
-        _pending = new PendingRequest(anchor, itemName.Trim(), wikiTitle, true, null, zoneName, null);
+        CancelActiveFetch();
+        _pending = new PendingRequest(anchor, anchor.DataContext, itemName.Trim(), wikiTitle, true, null, zoneName, null);
         _openTimer.Stop();
         _openTimer.Start();
     }
@@ -229,11 +240,17 @@ public sealed class WikiHoverCardService : IDisposable
         if (_disposed || _pending is null) return;
         var req = _pending;
         if (!req.Anchor.IsVisible || !req.Anchor.IsMouseOver) return;
+        if (!ReferenceEquals(req.Anchor.DataContext, req.ExpectedDataContext))
+            return;
         // Guard against recycled virtualized ListViewItem rows showing a stale spawn
         if (req.LiveContext is not null && req.Anchor.DataContext is ViewModels.SpawnItemVm svm && svm.Row.SpawnId != req.LiveContext.SpawnId)
             return;
+        if (req.LiveContext is not null && req.Anchor.DataContext is ViewModels.TrackedHitVm thvm && thvm.SpawnId != req.LiveContext.SpawnId)
+            return;
 
         PopulateCard(req, fetchedOverride: null);
+        if (_popup.IsOpen)
+            _popup.IsOpen = false;
         _popup.PlacementTarget = req.Anchor;
         _popup.IsOpen = true;
     }
@@ -249,13 +266,16 @@ public sealed class WikiHoverCardService : IDisposable
         var muted = UiHelpers.TryBrush("TextMutedBrush", Colors.Gray);
         var divider = UiHelpers.TryBrush("DividerBrush", Color.FromArgb(40, 255, 255, 255));
         var softAccent = UiHelpers.TryBrush("AccentSoftBrush", Color.FromArgb(40, 240, 184, 73));
-        var rowHover = UiHelpers.TryBrush("RowHoverBrush", Color.FromArgb(36, 255, 255, 255));
         var good = UiHelpers.TryBrush("GoodBrush", Colors.LimeGreen);
 
         _contentStack.Children.Clear();
         string lang = _language;
-        string cleanFallbackTitle = NpcNameSanitizer.CleanSingleTrackLabel(
-            !string.IsNullOrWhiteSpace(req.WikiTitle) ? req.WikiTitle : req.EntityName);
+        string targetWikiTitle = !string.IsNullOrWhiteSpace(req.WikiTitle)
+            ? req.WikiTitle.Trim()
+            : NpcNameSanitizer.CleanSingleTrackLabel(req.EntityName);
+        if (string.IsNullOrEmpty(targetWikiTitle))
+            targetWikiTitle = req.EntityName;
+        string cleanFallbackTitle = NpcNameSanitizer.CleanSingleTrackLabel(targetWikiTitle);
         if (string.IsNullOrEmpty(cleanFallbackTitle))
             cleanFallbackTitle = req.EntityName;
 
@@ -265,7 +285,8 @@ public sealed class WikiHoverCardService : IDisposable
         if (supportsWiki && summary is null)
         {
             summary = req.IsItem
-                ? _cacheStore.FindItem(req.EntityName) ?? (!string.IsNullOrEmpty(req.WikiTitle) ? _cacheStore.FindItem(req.WikiTitle) : null)
+                ? _cacheStore.FindItem(req.EntityName)
+                  ?? (!string.IsNullOrEmpty(req.WikiTitle) ? _cacheStore.FindItem(req.WikiTitle) : null)
                 : _cacheStore.FindNpc(req.EntityName)
                   ?? (!string.IsNullOrEmpty(req.WikiTitle) ? _cacheStore.FindNpc(req.WikiTitle) : null)
                   ?? _cacheStore.FindNpc(cleanFallbackTitle);
@@ -275,9 +296,9 @@ public sealed class WikiHoverCardService : IDisposable
         var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 2) };
         if (supportsWiki)
         {
-            var wikiBtn = CreateSmallButton(Strings.Get("WikiOpenBtn", lang), accent, softAccent, rowHover, accent, () =>
+            var wikiBtn = CreateSmallButton(Strings.Get("WikiOpenBtn", lang), accent, softAccent, () =>
             {
-                WikiLauncher.OpenUrl(summary?.WikiUrl ?? EqlWikiClient.BuildWikiUrl(cleanFallbackTitle));
+                WikiLauncher.OpenUrl(summary?.WikiUrl ?? EqlWikiClient.BuildWikiUrl(targetWikiTitle));
             });
             DockPanel.SetDock(wikiBtn, Dock.Right);
             header.Children.Add(wikiBtn);
@@ -317,14 +338,17 @@ public sealed class WikiHoverCardService : IDisposable
             if (!string.IsNullOrWhiteSpace(live.DirectionText))
                 metricsParts.Add($"{live.DirectionText} ({live.Distance:F0})");
 
-            _contentStack.Children.Add(new TextBlock
+            if (metricsParts.Count > 0)
             {
-                Text = string.Join(" · ", metricsParts),
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = primary,
-                TextWrapping = TextWrapping.Wrap,
-            });
+                _contentStack.Children.Add(new TextBlock
+                {
+                    Text = string.Join(" · ", metricsParts),
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = primary,
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
 
             _contentStack.Children.Add(new TextBlock
             {
@@ -438,7 +462,7 @@ public sealed class WikiHoverCardService : IDisposable
                 var phWrap = new WrapPanel { Orientation = Orientation.Horizontal };
                 foreach (string ph in phNpcs.Take(4))
                 {
-                    var chip = CreateSmallButton(ph, primary, softAccent, rowHover, accent, () => WikiLauncher.OpenTitle(ph));
+                    var chip = CreateSmallButton(ph, primary, softAccent, () => WikiLauncher.OpenTitle(ph));
                     chip.Margin = new Thickness(0, 0, 4, 3);
                     chip.Padding = new Thickness(6, 2, 6, 2);
                     chip.FontWeight = FontWeights.Normal;
@@ -461,7 +485,7 @@ public sealed class WikiHoverCardService : IDisposable
                 var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
                 foreach (string d in summary.NotableDrops.Take(6))
                 {
-                    var chip = CreateSmallButton(d, primary, softAccent, rowHover, accent, () => WikiLauncher.OpenTitle(d));
+                    var chip = CreateSmallButton(d, primary, softAccent, () => WikiLauncher.OpenTitle(d));
                     chip.Margin = new Thickness(0, 0, 4, 3);
                     chip.Padding = new Thickness(6, 2, 6, 2);
                     chip.FontWeight = FontWeights.Normal;
@@ -484,18 +508,20 @@ public sealed class WikiHoverCardService : IDisposable
             footerRow.Children.Add(statusText);
 
             Button? fetchBtn = null;
-            fetchBtn = CreateSmallButton(Strings.Get("HoverFetchNow", lang), accent, softAccent, rowHover, accent, async () =>
+            fetchBtn = CreateSmallButton(Strings.Get("HoverFetchNow", lang), accent, softAccent, async () =>
             {
                 if (_disposed || fetchBtn is null || !fetchBtn.IsEnabled) return;
-                CancelActiveFetch();
-                var cts = new CancellationTokenSource();
-                _fetchCts = cts;
-                var ct = cts.Token;
-                fetchBtn.IsEnabled = false;
-                statusText.Text = Strings.Get("BtnSyncingShort", lang);
+                CancellationTokenSource? cts = null;
                 try
                 {
-                    var fetched = await _syncService.FetchSingleEntityAsync(cleanFallbackTitle, req.IsItem, ct);
+                    CancelActiveFetch();
+                    cts = new CancellationTokenSource();
+                    _fetchCts = cts;
+                    var ct = cts.Token;
+                    fetchBtn.IsEnabled = false;
+                    statusText.Text = Strings.Get("BtnSyncingShort", _language);
+
+                    var fetched = await _syncService.FetchSingleEntityAsync(targetWikiTitle, req.IsItem, ct);
                     if (_disposed || ct.IsCancellationRequested) return;
                     _ = _cardBorder.Dispatcher.BeginInvoke(() =>
                     {
@@ -512,21 +538,30 @@ public sealed class WikiHoverCardService : IDisposable
                         }
                     });
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                catch (OperationCanceledException) when (cts is not null && cts.IsCancellationRequested)
                 {
                     // Cancelled because hover target changed or popup closed
                 }
                 catch (Exception ex)
                 {
                     Program.WriteErrorLog(ex);
-                    if (_disposed || ct.IsCancellationRequested) return;
+                    if (_disposed || (cts is not null && cts.IsCancellationRequested)) return;
                     _ = _cardBorder.Dispatcher.BeginInvoke(() =>
                     {
-                        if (_disposed || ct.IsCancellationRequested || !_popup.IsOpen || !ReferenceEquals(_pending, req))
+                        if (_disposed || (cts is not null && cts.IsCancellationRequested) || !_popup.IsOpen || !ReferenceEquals(_pending, req))
                             return;
                         statusText.Text = Strings.Get("SyncError", _language);
                         fetchBtn.IsEnabled = true;
                     });
+                }
+                finally
+                {
+                    if (cts is not null)
+                    {
+                        if (ReferenceEquals(_fetchCts, cts))
+                            _fetchCts = null;
+                        cts.Dispose();
+                    }
                 }
             });
             footerRow.Children.Add(fetchBtn);
@@ -538,15 +573,37 @@ public sealed class WikiHoverCardService : IDisposable
         string text,
         Brush fg,
         Brush bg,
-        Brush hoverBg,
-        Brush hoverBorder,
         Action onClick)
+    {
+        var btn = new Button
+        {
+            Content = text,
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = fg,
+            Background = bg,
+            BorderBrush = Brushes.Transparent,
+            Padding = new Thickness(7, 2, 7, 2),
+            Cursor = Cursors.Hand,
+            Focusable = false,
+            FocusVisualStyle = null,
+            Template = SmallButtonTemplate,
+        };
+        btn.Click += (_, e) =>
+        {
+            e.Handled = true;
+            onClick();
+        };
+        return btn;
+    }
+
+    private static ControlTemplate CreateSmallButtonTemplate()
     {
         var template = new ControlTemplate(typeof(Button));
         var bdFactory = new FrameworkElementFactory(typeof(Border));
         bdFactory.Name = "bd";
-        bdFactory.SetValue(Border.BackgroundProperty, bg);
-        bdFactory.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
+        bdFactory.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        bdFactory.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
         bdFactory.SetValue(Border.BorderThicknessProperty, new Thickness(1));
         bdFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
         bdFactory.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
@@ -558,29 +615,12 @@ public sealed class WikiHoverCardService : IDisposable
         template.VisualTree = bdFactory;
 
         var hoverTrigger = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, hoverBg, "bd"));
-        hoverTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, hoverBorder, "bd"));
+        hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("RowHoverBrush"), "bd"));
+        hoverTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension("AccentBrush"), "bd"));
         template.Triggers.Add(hoverTrigger);
 
-        var btn = new Button
-        {
-            Content = text,
-            FontSize = 10.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = fg,
-            Background = bg,
-            Padding = new Thickness(7, 2, 7, 2),
-            Cursor = Cursors.Hand,
-            Focusable = false,
-            FocusVisualStyle = null,
-            Template = template,
-        };
-        btn.Click += (_, e) =>
-        {
-            e.Handled = true;
-            onClick();
-        };
-        return btn;
+        template.Seal();
+        return template;
     }
 
     public void Dispose()

@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using EQLTracker.App.Platform;
 using EQLTracker.App.UI.Controls;
+using EQLTracker.App.UI.ViewModels;
 using EQLTracker.Core.Config;
 using EQLTracker.Core.Data;
 using EQLTracker.Core.Localization;
@@ -33,36 +34,72 @@ public enum GuideChipAction
     TrackPh = 3,
 }
 
-public sealed record GuideChipVm(
-    string DisplayText,
-    string? TooltipText,
-    GuideChipAction Action,
-    string Payload,
-    string? WikiTitle,
-    string ZoneName);
-
-public sealed record GuideCardVm(
-    string Title,
-    string? WikiTitle,
-    bool TitleIsItem,
-    string ZoneName,
-    bool Trackable,
-    bool IsChecked,
-    string TrackLabel,
-    TrackMatchMode MatchMode,
-    TrackAnnotation? Annotation,
-    string SourceId,
-    string Summary,
-    string Note,
-    string SecondaryPrefix,
-    string SecondaryTitle,
-    string? SecondaryWikiTitle,
-    IReadOnlyList<GuideBadgeVm> Badges,
-    IReadOnlyList<GuideChipVm> Chips,
-    Brush CardBg,
-    Brush CardBorder,
-    Thickness CardBorderThickness)
+public sealed class GuideChipVm(
+    string displayText,
+    string? tooltipText,
+    GuideChipAction action,
+    string payload,
+    string? wikiTitle,
+    string zoneName) : ObservableItem
 {
+    private string _displayText = displayText;
+
+    public string DisplayText { get => _displayText; set => SetField(ref _displayText, value); }
+    public string? TooltipText { get; } = tooltipText;
+    public GuideChipAction Action { get; } = action;
+    public string Payload { get; } = payload;
+    public string? WikiTitle { get; } = wikiTitle;
+    public string ZoneName { get; } = zoneName;
+}
+
+public sealed class GuideCardVm(
+    string title,
+    string? wikiTitle,
+    bool titleIsItem,
+    string zoneName,
+    bool trackable,
+    bool isChecked,
+    string trackLabel,
+    TrackMatchMode matchMode,
+    TrackAnnotation? annotation,
+    string sourceId,
+    string summary,
+    string note,
+    string secondaryPrefix,
+    string secondaryTitle,
+    string? secondaryWikiTitle,
+    IReadOnlyList<GuideBadgeVm> badges,
+    IReadOnlyList<GuideChipVm> chips,
+    Brush cardBg,
+    Brush cardBorder,
+    Thickness cardBorderThickness) : ObservableItem
+{
+    private bool _isChecked = isChecked;
+    private Brush _cardBg = cardBg;
+    private Brush _cardBorder = cardBorder;
+    private Thickness _cardBorderThickness = cardBorderThickness;
+
+    public string Title { get; } = title;
+    public string? WikiTitle { get; } = wikiTitle;
+    public bool TitleIsItem { get; } = titleIsItem;
+    public string ZoneName { get; } = zoneName;
+    public bool Trackable { get; } = trackable;
+    public bool IsChecked { get => _isChecked; private set => SetField(ref _isChecked, value); }
+    public string TrackLabel { get; } = trackLabel;
+    public TrackMatchMode MatchMode { get; } = matchMode;
+    public TrackAnnotation? Annotation { get; } = annotation;
+    public string SourceId { get; } = sourceId;
+    public string Summary { get; } = summary;
+    public string Note { get; } = note;
+    public string SecondaryPrefix { get; } = secondaryPrefix;
+    public string SecondaryTitle { get; } = secondaryTitle;
+    public string? SecondaryWikiTitle { get; } = secondaryWikiTitle;
+    public IReadOnlyList<GuideBadgeVm> Badges { get; } = badges;
+    public IReadOnlyList<GuideChipVm> Chips { get; } = chips;
+    public Brush CardBg { get => _cardBg; private set => SetField(ref _cardBg, value); }
+    public Brush CardBorder { get => _cardBorder; private set => SetField(ref _cardBorder, value); }
+    public Thickness CardBorderThickness { get => _cardBorderThickness; private set => SetField(ref _cardBorderThickness, value); }
+
     public Visibility CheckBoxVisibility => Trackable ? Visibility.Visible : Visibility.Collapsed;
     public Visibility WikiBtnVisibility => (!string.IsNullOrWhiteSpace(WikiTitle) || !TitleIsItem) ? Visibility.Visible : Visibility.Collapsed;
     public Visibility SecondaryVisibility => string.IsNullOrEmpty(SecondaryTitle) ? Visibility.Collapsed : Visibility.Visible;
@@ -72,6 +109,14 @@ public sealed record GuideCardVm(
     public Thickness BodyMargin => new(Trackable ? 22 : 0, 3, 0, 0);
     public Thickness SubBodyMargin => new(Trackable ? 22 : 0, 2, 0, 0);
     public Thickness ChipsMargin => new(Trackable ? 22 : 0, 4, 0, 0);
+
+    public void SetCheckedState(bool checkedState, Brush bg, Brush border, Thickness borderThickness)
+    {
+        IsChecked = checkedState;
+        CardBg = bg;
+        CardBorder = border;
+        CardBorderThickness = borderThickness;
+    }
 }
 
 public partial class GuideWindow : Window
@@ -94,7 +139,7 @@ public partial class GuideWindow : Window
     private readonly WikiHoverCardService _hoverService;
     private readonly bool _smokeTestMode;
 
-    private readonly ObservableCollection<GuideCardVm> _cards = [];
+    private IReadOnlyList<GuideCardVm> _cards = [];
     private readonly HashSet<string> _selectedClasses = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _selectedRaces = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<ToggleButton> _classButtons = [];
@@ -102,6 +147,7 @@ public partial class GuideWindow : Window
     private readonly DispatcherTimer _cacheDebounceTimer;
     private readonly DispatcherTimer _filterDebounceTimer;
     private readonly DispatcherTimer _syncHideTimer;
+    private readonly DispatcherTimer _geometryTimer;
 
     private AppSettings _settings;
     private TrackerUiSnapshot? _latestSnapshot;
@@ -109,7 +155,7 @@ public partial class GuideWindow : Window
     private string _instanceFilter = "All";
     private bool _bisGroupByMob = true;
     private string _lastAutoZoneKey = string.Empty;
-    private bool _hasPositioned;
+    private bool _geometryDirty;
     private bool _syncing;
     private volatile bool _allowClose;
 
@@ -174,6 +220,9 @@ public partial class GuideWindow : Window
                 SyncFeedbackPanel.Visibility = Visibility.Collapsed;
         };
 
+        _geometryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _geometryTimer.Tick += (_, _) => FlushPendingGeometry();
+
         _cacheStore.CacheUpdatedDetailed += OnCacheUpdatedDetailed;
         _syncService.ProgressChanged += OnSyncProgressChanged;
 
@@ -181,8 +230,8 @@ public partial class GuideWindow : Window
         ApplyLocalization();
         SyncTabAndFilterChrome();
 
-        LocationChanged += (_, _) => SaveGeometry();
-        SizeChanged += (_, _) => SaveGeometry();
+        LocationChanged += (_, _) => ScheduleGeometrySave();
+        SizeChanged += (_, _) => ScheduleGeometrySave();
         Closing += OnWindowClosing;
     }
 
@@ -190,9 +239,8 @@ public partial class GuideWindow : Window
     {
         _activeTab = tab;
         SyncTabAndFilterChrome();
-        if (!IsVisible && !_hasPositioned)
+        if (!IsVisible)
         {
-            _hasPositioned = true;
             _syncing = true;
             try
             {
@@ -201,9 +249,14 @@ public partial class GuideWindow : Window
                     Left = l;
                     Top = t;
                 }
-                else if (owner is not null)
+                else if (!UiHelpers.IsOnAnyScreen(Left, Top) && owner is not null)
                 {
                     UiHelpers.PlaceWindowWithoutOverlap(this, owner, otherOpenWindows);
+                }
+                else if (double.IsNaN(Left) || double.IsNaN(Top))
+                {
+                    if (owner is not null)
+                        UiHelpers.PlaceWindowWithoutOverlap(this, owner, otherOpenWindows);
                 }
             }
             finally
@@ -257,10 +310,9 @@ public partial class GuideWindow : Window
     public void UpdateSnapshot(TrackerUiSnapshot? snap)
     {
         string prevZoneKey = _lastAutoZoneKey;
-        var prevEntries = _latestSnapshot is { State: TrackerConnectionState.Connected } p
-            ? p.ActiveTrackEntries
-            : _latestSnapshot?.MissingTrackedEntries;
+        var prevEntries = GetActiveTrackEntries();
         _latestSnapshot = snap;
+        var nextEntries = GetActiveTrackEntries();
 
         if (snap is { State: TrackerConnectionState.Connected })
         {
@@ -277,17 +329,28 @@ public partial class GuideWindow : Window
                 return;
             }
 
-            if (IsVisible && !EntriesEqual(prevEntries, snap.ActiveTrackEntries))
-                RebuildResults();
+            if (IsVisible)
+            {
+                if (!EntriesEqual(prevEntries, nextEntries))
+                    RefreshTrackStateInPlace();
+                else
+                    UpdateZoneHeader();
+            }
+        }
+        else
+        {
+            _lastAutoZoneKey = string.Empty;
+            if (IsVisible && (prevZoneKey.Length > 0 || !EntriesEqual(prevEntries, nextEntries)))
+                RefreshTrackStateInPlace();
             else if (IsVisible)
                 UpdateZoneHeader();
         }
-        else if (IsVisible && (prevZoneKey.Length > 0 || !EntriesEqual(prevEntries, snap?.MissingTrackedEntries)))
-        {
-            _lastAutoZoneKey = string.Empty;
-            RebuildResults();
-        }
     }
+
+    private IReadOnlyList<TrackEntry> GetActiveTrackEntries() =>
+        _latestSnapshot is { State: TrackerConnectionState.Connected } conn
+            ? (conn.ActiveTrackEntries ?? [])
+            : (_latestSnapshot?.MissingTrackedEntries ?? []);
 
     public void ForceClose()
     {
@@ -295,6 +358,7 @@ public partial class GuideWindow : Window
         _cacheDebounceTimer.Stop();
         _filterDebounceTimer.Stop();
         _syncHideTimer.Stop();
+        _geometryTimer.Stop();
         _cacheStore.CacheUpdatedDetailed -= OnCacheUpdatedDetailed;
         _syncService.ProgressChanged -= OnSyncProgressChanged;
         Close();
@@ -350,10 +414,14 @@ public partial class GuideWindow : Window
         RaceChipsPanel.Children.Clear();
         _raceButtons.Clear();
         var knownRaces = RaceQuestParser.GetKnownRaceSlugs();
+        var knownRaceSet = new HashSet<string>(knownRaces.Select(r => r.Slug), StringComparer.OrdinalIgnoreCase);
         if (_settings.GuideSelectedRaces is { } savedRaces)
         {
             foreach (string slug in savedRaces)
-                _selectedRaces.Add(slug);
+            {
+                if (knownRaceSet.Contains(slug))
+                    _selectedRaces.Add(slug);
+            }
         }
         else
         {
@@ -407,8 +475,23 @@ public partial class GuideWindow : Window
         {
             Left = l;
             Top = t;
-            _hasPositioned = true;
         }
+    }
+
+    private void ScheduleGeometrySave()
+    {
+        if (!IsLoaded || _syncing) return;
+        _geometryDirty = true;
+        _geometryTimer.Stop();
+        _geometryTimer.Start();
+    }
+
+    private void FlushPendingGeometry()
+    {
+        _geometryTimer.Stop();
+        if (!_geometryDirty) return;
+        _geometryDirty = false;
+        SaveGeometry();
     }
 
     private void SaveGeometry()
@@ -456,25 +539,33 @@ public partial class GuideWindow : Window
 
     private void SyncTabAndFilterChrome()
     {
-        TabEpic.IsChecked = _activeTab == GuideTabKind.Epic;
-        TabRace.IsChecked = _activeTab == GuideTabKind.Race;
-        TabBis.IsChecked = _activeTab == GuideTabKind.BiS;
+        _syncing = true;
+        try
+        {
+            TabEpic.IsChecked = _activeTab == GuideTabKind.Epic;
+            TabRace.IsChecked = _activeTab == GuideTabKind.Race;
+            TabBis.IsChecked = _activeTab == GuideTabKind.BiS;
 
-        BtnModeAll.IsChecked = _instanceFilter == "All";
-        BtnModeNormal.IsChecked = _instanceFilter == "Normal";
-        BtnModeRaid.IsChecked = _instanceFilter == "Raid";
+            BtnModeAll.IsChecked = _instanceFilter == "All";
+            BtnModeNormal.IsChecked = _instanceFilter == "Normal";
+            BtnModeRaid.IsChecked = _instanceFilter == "Raid";
 
-        BtnEraKunark.IsChecked = _settings.BisEra != "classic50";
-        BtnEraClassic.IsChecked = _settings.BisEra == "classic50";
-        ChkBisOnly.IsChecked = _settings.BisOnlyGlobalTop;
+            BtnEraKunark.IsChecked = _settings.BisEra != "classic50";
+            BtnEraClassic.IsChecked = _settings.BisEra == "classic50";
+            ChkBisOnly.IsChecked = _settings.BisOnlyGlobalTop;
 
-        ClassFilterPanel.Visibility = _activeTab is GuideTabKind.Epic or GuideTabKind.BiS ? Visibility.Visible : Visibility.Collapsed;
-        RaceFilterPanel.Visibility = _activeTab == GuideTabKind.Race ? Visibility.Visible : Visibility.Collapsed;
-        SlotFilterPanel.Visibility = _activeTab == GuideTabKind.BiS ? Visibility.Visible : Visibility.Collapsed;
-        BisEraPanel.Visibility = _activeTab == GuideTabKind.BiS ? Visibility.Visible : Visibility.Collapsed;
-        BtnBisGroupMode.Visibility = _activeTab == GuideTabKind.BiS ? Visibility.Visible : Visibility.Collapsed;
+            ClassFilterPanel.Visibility = _activeTab is GuideTabKind.Epic or GuideTabKind.BiS ? Visibility.Visible : Visibility.Collapsed;
+            RaceFilterPanel.Visibility = _activeTab == GuideTabKind.Race ? Visibility.Visible : Visibility.Collapsed;
+            SlotFilterPanel.Visibility = _activeTab == GuideTabKind.BiS ? Visibility.Visible : Visibility.Collapsed;
+            BisEraPanel.Visibility = _activeTab == GuideTabKind.BiS ? Visibility.Visible : Visibility.Collapsed;
+            BtnBisGroupMode.Visibility = _activeTab == GuideTabKind.BiS ? Visibility.Visible : Visibility.Collapsed;
 
-        UpdateZoneHeader();
+            UpdateZoneHeader();
+        }
+        finally
+        {
+            _syncing = false;
+        }
     }
 
     private void UpdateZoneHeader()
@@ -527,9 +618,7 @@ public partial class GuideWindow : Window
         bool showAllZones = (ChkAllZones.IsChecked ?? false) || _latestSnapshot is not { State: TrackerConnectionState.Connected };
         string zoneKey = _latestSnapshot?.CanonicalZoneKey ?? string.Empty;
 
-        var activeEntries = _latestSnapshot is { State: TrackerConnectionState.Connected } conn
-            ? (conn.ActiveTrackEntries ?? [])
-            : (_latestSnapshot?.MissingTrackedEntries ?? []);
+        var activeEntries = GetActiveTrackEntries();
         var activeSourceIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var e in activeEntries)
         {
@@ -555,13 +644,57 @@ public partial class GuideWindow : Window
             _ => BuildBisVms(zoneKey, showAllZones, query, activeSourceIds, lang, rowBg, trackedBg, divider, accent, accentSoft, warn, warnSoft, cardBg, muted),
         };
 
-        _cards.Clear();
-        foreach (var vm in built)
-            _cards.Add(vm);
+        _cards = built;
+        ResultsList.ItemsSource = built;
 
         EmptyStateText.Visibility = _cards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyStateText.Text = _cards.Count == 0 ? ResolveEmptyMessage(lang) : string.Empty;
         FooterSummaryText.Text = string.Format(Strings.Get("GuideFooterCountFmt", lang), _cards.Count);
+    }
+
+    private void RefreshTrackStateInPlace()
+    {
+        if (_smokeTestMode) return;
+        if (_cards.Count == 0)
+        {
+            UpdateZoneHeader();
+            return;
+        }
+
+        var activeEntries = GetActiveTrackEntries();
+        var activeSourceIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in activeEntries)
+        {
+            if (e.Annotations is null) continue;
+            foreach (var ann in e.Annotations)
+                activeSourceIds.Add(ann.SourceId);
+        }
+
+        var rowBg = UiHelpers.TryBrush("RowBgBrush", Colors.Transparent);
+        var trackedBg = UiHelpers.TryBrush("RowTrackedBrush", Colors.Transparent);
+        var divider = UiHelpers.TryBrush("DividerBrush", Colors.Gray);
+        var accent = UiHelpers.TryBrush("AccentBrush", Colors.Gold);
+
+        foreach (var card in _cards)
+        {
+            bool isChecked = activeSourceIds.Contains(card.SourceId);
+            card.SetCheckedState(
+                isChecked,
+                isChecked ? trackedBg : rowBg,
+                isChecked ? accent : divider,
+                new Thickness(isChecked ? 1 : 0, isChecked ? 1 : 0, isChecked ? 1 : 0, 1));
+
+            foreach (var chip in card.Chips)
+            {
+                if (chip.Action == GuideChipAction.TrackPh)
+                {
+                    string phSourceId = MakePhSourceId(chip.Payload, chip.WikiTitle);
+                    bool phTracked = activeSourceIds.Contains(phSourceId);
+                    chip.DisplayText = phTracked ? $"✓ PH: {chip.Payload}" : $"+ PH: {chip.Payload}";
+                }
+            }
+        }
+        UpdateZoneHeader();
     }
 
     private string ResolveEmptyMessage(string lang)
@@ -585,7 +718,8 @@ public partial class GuideWindow : Window
         {
             if (!_selectedClasses.Contains(step.ClassCode)) continue;
             if (!MatchesInstanceFilter(step.IsRaid)) continue;
-            if (!MatchesQuery(query, step.TargetNpc, step.Summary, step.ZoneName, step.ClassName, string.Join(" ", step.Items)))
+            if (!MatchesQuery(query, step.TargetNpc, step.Summary, step.ZoneName, step.ClassName) &&
+                (string.IsNullOrEmpty(query) || !step.Items.Any(i => i.Contains(query, StringComparison.OrdinalIgnoreCase))))
                 continue;
 
             string sourceId = $"epic:{step.Id}";
@@ -701,7 +835,8 @@ public partial class GuideWindow : Window
             if (_instanceFilter == "Raid" && item.InstanceMode == DropInstanceType.Normal) continue;
             if (selectedSlot != "ALL" && !string.Equals(item.Slot, selectedSlot, StringComparison.OrdinalIgnoreCase)) continue;
             if (!MatchesClassFilter(item.Classes)) continue;
-            if (!MatchesQuery(query, item.ItemName, item.DropNpc, item.Slot, item.ZoneName, item.EffectTag, string.Join(" ", item.StatLines)))
+            if (!MatchesQuery(query, item.ItemName, item.DropNpc, item.Slot, item.ZoneName, item.EffectTag) &&
+                (string.IsNullOrEmpty(query) || !item.StatLines.Any(l => l.Contains(query, StringComparison.OrdinalIgnoreCase))))
                 continue;
             filtered.Add(item);
         }
@@ -1021,7 +1156,7 @@ public partial class GuideWindow : Window
         else if (chip.Action == GuideChipAction.TrackPh)
         {
             string sourceId = MakePhSourceId(chip.Payload, chip.WikiTitle);
-            bool alreadyTracked = (_latestSnapshot?.ActiveTrackEntries ?? [])
+            bool alreadyTracked = GetActiveTrackEntries()
                 .Any(entry => entry.Annotations is { Count: > 0 } anns && anns.Any(a => string.Equals(a.SourceId, sourceId, StringComparison.Ordinal)));
 
             if (alreadyTracked)
@@ -1107,13 +1242,17 @@ public partial class GuideWindow : Window
 
     private void ChkBisOnly_Changed(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded) return;
+        if (!IsLoaded || _syncing) return;
         _settings = _settings with { BisOnlyGlobalTop = ChkBisOnly.IsChecked ?? true };
         SettingsChanged?.Invoke(_settings);
         RebuildResults();
     }
 
-    private void FilterControl_Changed(object sender, RoutedEventArgs e) => RebuildResults();
+    private void FilterControl_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || _syncing) return;
+        RebuildResults();
+    }
 
     private void FilterBox_TextChanged(object sender, TextChangedEventArgs e)
     {
@@ -1143,7 +1282,7 @@ public partial class GuideWindow : Window
 
     private void SlotCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (IsLoaded) RebuildResults();
+        if (IsLoaded && !_syncing) RebuildResults();
     }
 
     private void BtnBisGroupMode_Click(object sender, RoutedEventArgs e)
@@ -1293,6 +1432,7 @@ public partial class GuideWindow : Window
 
     private void OnWindowClosing(object? sender, CancelEventArgs e)
     {
+        FlushPendingGeometry();
         if (!_allowClose)
         {
             _hoverService.HideImmediate();

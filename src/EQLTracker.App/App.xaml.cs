@@ -7,6 +7,8 @@ namespace EQLTracker.App;
 
 public partial class App : Application
 {
+    private int _handlingFatal;
+
     public bool SmokeTestMode { get; set; }
 
     protected override void OnStartup(StartupEventArgs e)
@@ -58,6 +60,8 @@ public partial class App : Application
         }
 
         e.Handled = true;
+        if (Interlocked.Exchange(ref _handlingFatal, 1) != 0)
+            return;
         Program.HandleFatalException(e.Exception, SmokeTestMode);
         Shutdown(1);
     }

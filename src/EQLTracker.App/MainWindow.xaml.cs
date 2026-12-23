@@ -58,7 +58,11 @@ public partial class MainWindow : Window
     private bool _settingsDirty;
     private readonly object _settingsSaveLock = new();
     private AppSettings? _pendingSaveSnapshot;
+    private Task? _activeSaveTask;
     private int _saveWorkerRunning;
+    private readonly Dictionary<uint, (string Note, string? WikiTitle, IReadOnlyList<TrackAnnotation>? Anns)> _noteBySpawnId = new();
+    private int _cacheVersion;
+    private (bool Connected, string ZoneKey, int CacheVer, string BisEra, bool BisTop, bool BgCache, int EpicTracked, int RaceTracked, int BisTracked, string Lang, int ThemeVer)? _lastGuideButtonsMemo;
     private bool _trackContainsMode;
     private double _expandedHeight;
     private volatile bool _mainWindowActive;
@@ -174,30 +178,52 @@ public partial class MainWindow : Window
         _settingsWindow.RelocateRequested += () => _engine.RequestRelocate();
         _settingsWindow.Activated += (_, _) => _settingsWindowActive = true;
         _settingsWindow.Deactivated += (_, _) => _settingsWindowActive = false;
-        _settingsWindow.IsVisibleChanged += (_, _) => { if (!_settingsWindow.IsVisible) _settingsWindowActive = false; };
+        _settingsWindow.IsVisibleChanged += (_, _) =>
+        {
+            if (!_settingsWindow.IsVisible) _settingsWindowActive = false;
+            UpdateEnginePresence();
+        };
 
         _guideWindow = new GuideWindow(_settings, _cacheStore, _syncService, _hoverService, smokeTestMode);
-        _guideWindow.SettingsChanged += updated => SaveSettings(_settings with
+        _guideWindow.SettingsChanged += updated =>
         {
-            BisEra = updated.BisEra,
-            BisOnlyGlobalTop = updated.BisOnlyGlobalTop,
-            GuideSelectedClasses = updated.GuideSelectedClasses,
-            GuideSelectedRaces = updated.GuideSelectedRaces,
-            GuideWindowLeft = updated.GuideWindowLeft,
-            GuideWindowTop = updated.GuideWindowTop,
-            GuideWindowWidth = updated.GuideWindowWidth,
-            GuideWindowHeight = updated.GuideWindowHeight,
-        });
+            if (IsGuideGeometryOnlyChange(_settings, updated))
+            {
+                UpdateGeometrySettingsOnly(_settings with
+                {
+                    GuideWindowLeft = updated.GuideWindowLeft,
+                    GuideWindowTop = updated.GuideWindowTop,
+                    GuideWindowWidth = updated.GuideWindowWidth,
+                    GuideWindowHeight = updated.GuideWindowHeight,
+                });
+                return;
+            }
+            SaveSettings(_settings with
+            {
+                BisEra = updated.BisEra,
+                BisOnlyGlobalTop = updated.BisOnlyGlobalTop,
+                GuideSelectedClasses = updated.GuideSelectedClasses,
+                GuideSelectedRaces = updated.GuideSelectedRaces,
+                GuideWindowLeft = updated.GuideWindowLeft,
+                GuideWindowTop = updated.GuideWindowTop,
+                GuideWindowWidth = updated.GuideWindowWidth,
+                GuideWindowHeight = updated.GuideWindowHeight,
+            });
+        };
         _guideWindow.TrackTargetRequested += (label, ann, mode) => _engine.SetAnnotatedTarget(label, ann, mode);
         _guideWindow.UntrackSourceRequested += (entryKey, sourceId) => _engine.RemoveAnnotationSource(entryKey, sourceId);
         _guideWindow.ClearTabTracksRequested += kind => _engine.ClearTrackedByKind(kind);
         _guideWindow.CopiedToastRequested += _ => ShowCopiedToast();
         _guideWindow.Activated += (_, _) => _guideWindowActive = true;
         _guideWindow.Deactivated += (_, _) => _guideWindowActive = false;
-        _guideWindow.IsVisibleChanged += (_, _) => { if (!_guideWindow.IsVisible) _guideWindowActive = false; };
+        _guideWindow.IsVisibleChanged += (_, _) =>
+        {
+            if (!_guideWindow.IsVisible) _guideWindowActive = false;
+            UpdateEnginePresence();
+        };
 
         _donateWindow = new DonateWindow(_settings);
-        _donateWindow.SettingsChanged += updated => SaveSettings(_settings with
+        _donateWindow.SettingsChanged += updated => UpdateGeometrySettingsOnly(_settings with
         {
             DonateWindowLeft = updated.DonateWindowLeft,
             DonateWindowTop = updated.DonateWindowTop,
@@ -209,7 +235,16 @@ public partial class MainWindow : Window
         if (!_smokeTestMode)
         {
             _miniMapWindow = new MiniMapWindow(_settings);
-            _miniMapWindow.SettingsChanged += updated => SaveSettings(MergeMiniMapSettings(_settings, updated));
+            _miniMapWindow.SettingsChanged += updated =>
+            {
+                var merged = MergeMiniMapSettings(_settings, updated);
+                if (IsMiniMapGeometryOnlyChange(_settings, merged))
+                {
+                    UpdateGeometrySettingsOnly(merged);
+                    return;
+                }
+                SaveSettings(merged);
+            };
             _miniMapWindow.SpawnToggled += row =>
             {
                 _engine.ToggleTrackRow(row);
@@ -233,12 +268,12 @@ public partial class MainWindow : Window
 
             _tray = new TrayIconManager(
                 initialLanguage: _settings.Language,
-                onToggleShow: () => Dispatcher.Invoke(ToggleVisibility),
-                onToggleMiniMap: () => Dispatcher.Invoke(ToggleMiniMap),
-                onToggleTheme: () => Dispatcher.Invoke(ToggleTheme),
+                onToggleShow: () => Dispatcher.BeginInvoke(ToggleVisibility),
+                onToggleMiniMap: () => Dispatcher.BeginInvoke(ToggleMiniMap),
+                onToggleTheme: () => Dispatcher.BeginInvoke(ToggleTheme),
                 onRelocate: () => _engine.RequestRelocate(),
-                onResetPosition: () => Dispatcher.Invoke(ResetWindowPosition),
-                onExit: () => Dispatcher.Invoke(ExitApplication));
+                onResetPosition: () => Dispatcher.BeginInvoke(ResetWindowPosition),
+                onExit: () => Dispatcher.BeginInvoke(ExitApplication));
         }
 
         ApplyWindowGeometryFromSettings();
@@ -279,7 +314,12 @@ public partial class MainWindow : Window
                     if (!_isClosing)
                         _syncService.SetBackgroundWarmupEnabled(_latestBgCacheEnabled);
                     if (!_isClosing)
-                        Dispatcher.BeginInvoke(() => { if (!_isClosing) UpdateGuideButtonsText(); });
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            if (_isClosing) return;
+                            _cacheVersion++;
+                            UpdateGuideButtonsText();
+                        });
                 }
                 catch (Exception ex)
                 {
@@ -433,8 +473,13 @@ public partial class MainWindow : Window
             OverlayFocusBehavior.SafeShow(this);
             ActivateOverlay();
             UpdateEnginePresence();
-            if (_latestSnapshot is not null && (!_latestSnapshot.IsPartialSnapshot || _settings.Collapsed))
-                RenderSnapshot(_latestSnapshot);
+            if (_latestSnapshot is not null)
+            {
+                if (!_settings.Collapsed && _latestSnapshot.IsPartialSnapshot)
+                    _engine.RequestRecompute();
+                else
+                    RenderSnapshot(_latestSnapshot);
+            }
         }
     }
 
@@ -462,14 +507,52 @@ public partial class MainWindow : Window
         if (!IsLoaded || _syncingControls || _isClosing) return;
         if (_settings.Collapsed)
         {
-            SaveSettings(_settings with { WindowLeft = Left, WindowTop = Top, WindowWidth = Width });
+            UpdateGeometrySettingsOnly(_settings with { WindowLeft = Left, WindowTop = Top, WindowWidth = Width });
         }
         else
         {
             _expandedHeight = Height;
-            SaveSettings(_settings with { WindowLeft = Left, WindowTop = Top, WindowWidth = Width, WindowHeight = Height });
+            UpdateGeometrySettingsOnly(_settings with { WindowLeft = Left, WindowTop = Top, WindowWidth = Width, WindowHeight = Height });
         }
     }
+
+    private void UpdateGeometrySettingsOnly(AppSettings updated)
+    {
+        _settings = updated;
+        if (_isClosing)
+        {
+            if (!_smokeTestMode)
+                _settingsDirty = true;
+            return;
+        }
+        if (!_smokeTestMode)
+            ScheduleSettingsSave();
+    }
+
+    private static bool IsGuideGeometryOnlyChange(AppSettings prev, AppSettings updated) =>
+        string.Equals(prev.BisEra, updated.BisEra, StringComparison.Ordinal) &&
+        prev.BisOnlyGlobalTop == updated.BisOnlyGlobalTop &&
+        Equals(prev.GuideSelectedClasses, updated.GuideSelectedClasses) &&
+        Equals(prev.GuideSelectedRaces, updated.GuideSelectedRaces);
+
+    private static bool IsSettingsGeometryOnlyChange(AppSettings prev, AppSettings updated) =>
+        string.Equals(prev.Theme, updated.Theme, StringComparison.Ordinal) &&
+        string.Equals(prev.AccentColor, updated.AccentColor, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(prev.Language, updated.Language, StringComparison.Ordinal) &&
+        Math.Abs(prev.BackgroundOpacity - updated.BackgroundOpacity) <= 1e-4 &&
+        prev.ShowDonateButton == updated.ShowDonateButton &&
+        string.Equals(prev.MiniMapLabelMode, updated.MiniMapLabelMode, StringComparison.Ordinal) &&
+        Math.Abs(prev.MiniMapLabelFontSize - updated.MiniMapLabelFontSize) <= 0.05 &&
+        prev.PauseWhenCollapsed == updated.PauseWhenCollapsed &&
+        prev.AdaptiveRefresh == updated.AdaptiveRefresh &&
+        prev.BackgroundCacheEnabled == updated.BackgroundCacheEnabled;
+
+    private static bool IsMiniMapGeometryOnlyChange(AppSettings prev, AppSettings updated) =>
+        Math.Abs(prev.MiniMapZoom - updated.MiniMapZoom) <= 1e-4 &&
+        prev.MiniMapAutoCenter == updated.MiniMapAutoCenter &&
+        prev.MiniMapShowLabels == updated.MiniMapShowLabels &&
+        prev.MiniMapShowAllSpawns == updated.MiniMapShowAllSpawns &&
+        string.Equals(prev.MiniMapPack, updated.MiniMapPack, StringComparison.OrdinalIgnoreCase);
 
     private void SaveSettings(AppSettings updated)
     {
@@ -561,7 +644,7 @@ public partial class MainWindow : Window
 
     private void OnChildSettingsChanged(AppSettings updated)
     {
-        SaveSettings(_settings with
+        var merged = _settings with
         {
             Theme = updated.Theme,
             AccentColor = updated.AccentColor,
@@ -575,7 +658,13 @@ public partial class MainWindow : Window
             BackgroundCacheEnabled = updated.BackgroundCacheEnabled,
             SettingsWindowLeft = updated.SettingsWindowLeft,
             SettingsWindowTop = updated.SettingsWindowTop,
-        });
+        };
+        if (IsSettingsGeometryOnlyChange(_settings, merged))
+        {
+            UpdateGeometrySettingsOnly(merged);
+            return;
+        }
+        SaveSettings(merged);
     }
 
     private void ScheduleSettingsSave()
@@ -593,36 +682,37 @@ public partial class MainWindow : Window
         lock (_settingsSaveLock)
         {
             _pendingSaveSnapshot = _settings;
-        }
-        if (Interlocked.Exchange(ref _saveWorkerRunning, 1) != 0)
-            return;
+            if (Interlocked.Exchange(ref _saveWorkerRunning, 1) != 0)
+                return;
 
-        _ = Task.Run(() =>
-        {
-            try
+            _activeSaveTask = Task.Run(() =>
             {
-                while (true)
+                try
                 {
-                    AppSettings? toSave;
-                    lock (_settingsSaveLock)
+                    while (true)
                     {
-                        toSave = _pendingSaveSnapshot;
-                        _pendingSaveSnapshot = null;
-                        if (toSave is null)
+                        AppSettings? toSave;
+                        lock (_settingsSaveLock)
                         {
-                            Interlocked.Exchange(ref _saveWorkerRunning, 0);
-                            return;
+                            toSave = _pendingSaveSnapshot;
+                            _pendingSaveSnapshot = null;
+                            if (toSave is null)
+                            {
+                                Interlocked.Exchange(ref _saveWorkerRunning, 0);
+                                return;
+                            }
                         }
+
                         try { _settingsStore.Save(toSave); }
                         catch (Exception ex) { Program.WriteErrorLog(ex); }
                     }
                 }
-            }
-            catch
-            {
-                Interlocked.Exchange(ref _saveWorkerRunning, 0);
-            }
-        });
+                catch
+                {
+                    Interlocked.Exchange(ref _saveWorkerRunning, 0);
+                }
+            });
+        }
     }
 
     private void UpdateEnginePresence()
@@ -631,12 +721,14 @@ public partial class MainWindow : Window
         bool mainVisible = IsVisible && WindowState != WindowState.Minimized;
         bool mainExpanded = mainVisible && !_settings.Collapsed;
         bool miniMapVisible = _settings.MiniMapOpen && _miniMapWindow is not null && _miniMapWindow.IsVisible;
+        bool childToolVisible = _guideWindow.IsVisible || _settingsWindow.IsVisible;
         _engine.SetUiPresence(new UiPresenceState(
             mainVisible,
             mainExpanded,
             miniMapVisible,
             _settings.MiniMapShowAllSpawns,
-            _settings.PauseWhenCollapsed));
+            _settings.PauseWhenCollapsed,
+            childToolVisible));
     }
 
     private void RefreshCachedBrushes()
@@ -839,9 +931,12 @@ public partial class MainWindow : Window
             _hoverService.HideImmediate();
             UpdateCollapsedSummaryText(_latestSnapshot);
         }
-        else if (_latestSnapshot is not null && !_latestSnapshot.IsPartialSnapshot)
+        else if (_latestSnapshot is not null)
         {
-            RenderSnapshot(_latestSnapshot);
+            if (_latestSnapshot.IsPartialSnapshot)
+                _engine.RequestRecompute();
+            else
+                RenderSnapshot(_latestSnapshot);
         }
     }
 
@@ -905,6 +1000,8 @@ public partial class MainWindow : Window
         bool miniMapActive = _settings.MiniMapOpen && _miniMapWindow is not null && _miniMapWindow.IsVisible;
         if (!IsVisible || WindowState == WindowState.Minimized)
         {
+            if (_settingsWindow.IsVisible) _settingsWindow.UpdateSnapshot(snap);
+            if (_guideWindow.IsVisible) _guideWindow.UpdateSnapshot(snap);
             if (miniMapActive) _miniMapWindow!.Update(snap);
             return;
         }
@@ -932,6 +1029,8 @@ public partial class MainWindow : Window
                 UpdateCollapsedSummaryText(snap);
             }
 
+            if (_settingsWindow.IsVisible) _settingsWindow.UpdateSnapshot(snap);
+            if (_guideWindow.IsVisible) _guideWindow.UpdateSnapshot(snap);
             if (miniMapActive) _miniMapWindow!.Update(snap);
             return;
         }
@@ -941,8 +1040,8 @@ public partial class MainWindow : Window
         else
             RenderConnectedState(snap, lang);
 
-        _settingsWindow.UpdateSnapshot(snap);
-        _guideWindow.UpdateSnapshot(snap);
+        if (_settingsWindow.IsVisible) _settingsWindow.UpdateSnapshot(snap);
+        if (_guideWindow.IsVisible) _guideWindow.UpdateSnapshot(snap);
 
         if (miniMapActive) _miniMapWindow!.Update(snap);
     }
@@ -962,6 +1061,7 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             if (_isClosing) return;
+            _cacheVersion++;
             _guideRefreshTimer.Stop();
             _guideRefreshTimer.Start();
         });
@@ -975,12 +1075,29 @@ public partial class MainWindow : Window
         int raceTracked = CountAnnotatedEntries(entries, TrackAnnotationKind.Race);
         int bisTracked = CountAnnotatedEntries(entries, TrackAnnotationKind.BiS);
 
+        bool connected = _latestSnapshot is { State: TrackerConnectionState.Connected } &&
+                         !string.IsNullOrWhiteSpace(_latestSnapshot.CanonicalZoneKey);
+        string zoneKey = connected ? _latestSnapshot!.CanonicalZoneKey : string.Empty;
+        var memoKey = (
+            connected,
+            zoneKey,
+            _cacheVersion,
+            _settings.BisEra,
+            _settings.BisOnlyGlobalTop,
+            _settings.BackgroundCacheEnabled,
+            epicTracked,
+            raceTracked,
+            bisTracked,
+            lang,
+            _themeVersion);
+        if (_lastGuideButtonsMemo is { } prev && prev == memoKey)
+            return;
+        _lastGuideButtonsMemo = memoKey;
+
         string epicBase = Strings.Get("BtnEpic", lang);
         string raceBase = Strings.Get("BtnRace", lang);
         string bisBase = Strings.Get("BtnBis", lang);
 
-        bool connected = _latestSnapshot is { State: TrackerConnectionState.Connected } &&
-                         !string.IsNullOrWhiteSpace(_latestSnapshot.CanonicalZoneKey);
         if (!connected)
         {
             ApplyGuideButtonAppearance(BtnGuideEpic, IconBtnEpic, LblBtnEpic, epicBase, _accentBrush, _accentSoftBrush, Strings.Get("TipGuideEpic", lang), hasData: true, isConnectedZone: false);
@@ -990,7 +1107,7 @@ public partial class MainWindow : Window
         }
 
         var era = _settings.BisEra == "classic50" ? BisEraMode.Classic50 : BisEraMode.Kunark55;
-        var avail = _cacheStore.GetZoneAvailability(_latestSnapshot!.CanonicalZoneKey, era, _settings.BisOnlyGlobalTop);
+        var avail = _cacheStore.GetZoneAvailability(zoneKey, era, _settings.BisOnlyGlobalTop);
 
         UpdateSingleGuideButton(
             BtnGuideEpic, IconBtnEpic, LblBtnEpic, epicBase, avail.EpicCount, epicTracked,
@@ -1086,10 +1203,18 @@ public partial class MainWindow : Window
     private static int CountAnnotatedEntries(IReadOnlyList<TrackEntry> entries, TrackAnnotationKind kind)
     {
         int n = 0;
-        foreach (var e in entries)
+        for (int i = 0; i < entries.Count; i++)
         {
-            if (e.Annotations is { Count: > 0 } anns && anns.Any(a => a.Kind == kind))
-                n++;
+            var anns = entries[i].Annotations;
+            if (anns is not { Count: > 0 }) continue;
+            for (int j = 0; j < anns.Count; j++)
+            {
+                if (anns[j].Kind == kind)
+                {
+                    n++;
+                    break;
+                }
+            }
         }
         return n;
     }
@@ -1099,8 +1224,18 @@ public partial class MainWindow : Window
         if (snap.Clients.Count > 1)
         {
             UiHelpers.SetVisibilityIfChanged(ClientCombo, Visibility.Visible);
-            int[] pids = snap.Clients.Select(c => c.Pid).ToArray();
-            bool listChanged = !pids.SequenceEqual(_lastClientPids);
+            bool listChanged = snap.Clients.Count != _lastClientPids.Length;
+            if (!listChanged)
+            {
+                for (int i = 0; i < snap.Clients.Count; i++)
+                {
+                    if (snap.Clients[i].Pid != _lastClientPids[i])
+                    {
+                        listChanged = true;
+                        break;
+                    }
+                }
+            }
             int? selectedPid = (ClientCombo.SelectedItem as GameProcessInfo)?.Pid;
             if (listChanged || selectedPid != snap.SelectedPid)
             {
@@ -1109,6 +1244,9 @@ public partial class MainWindow : Window
                 {
                     if (listChanged)
                     {
+                        var pids = new int[snap.Clients.Count];
+                        for (int i = 0; i < snap.Clients.Count; i++)
+                            pids[i] = snap.Clients[i].Pid;
                         ClientCombo.ItemsSource = snap.Clients;
                         _lastClientPids = pids;
                     }
@@ -1221,14 +1359,15 @@ public partial class MainWindow : Window
             : (string.IsNullOrEmpty(snap.CharacterName) ? "—" : snap.CharacterName);
         UiHelpers.SetTextIfChanged(CharInfoText, charInfo);
         UiHelpers.SetTextIfChanged(LocText, snap.LocText);
-        UiHelpers.SetVisibilityIfChanged(DegradedText, Visibility.Collapsed);
+        bool isFallback = string.Equals(snap.OffsetSource, "runtime-fallback", StringComparison.OrdinalIgnoreCase);
+        UiHelpers.SetVisibilityIfChanged(DegradedText, isFallback ? Visibility.Visible : Visibility.Collapsed);
 
         UpdateVitalBar(HpPctText, HpBarFill, snap.HpRatio, snap.Hp, snap.HpMax);
         UpdateVitalBar(MpPctText, MpBarFill, snap.ManaRatio, snap.Mana, snap.ManaMax);
 
         string tipCopyHit = Strings.Get("TipCopyHitLoc", lang);
         string tipUntrack = Strings.Get("TipUntrack", lang);
-        var noteBySpawnId = new Dictionary<uint, (string Note, string? WikiTitle, IReadOnlyList<TrackAnnotation>? Anns)>();
+        _noteBySpawnId.Clear();
         CollectionReconciler.Sync(
             _hitItems,
             snap.Hits,
@@ -1238,11 +1377,10 @@ public partial class MainWindow : Window
             (vm, hit) =>
             {
                 string ruleTag = hit.MatchedMode == TrackMatchMode.Contains ? $"~{hit.MatchedLabel}" : hit.MatchedLabel;
-                var dummyEntry = new TrackEntry(hit.MatchedLabel, hit.MatchedMode, hit.Annotations);
-                string note = dummyEntry.FormatNoteSummary(2);
-                string? wikiTitle = dummyEntry.PrimaryWikiTitle ?? hit.DisplayName;
+                string note = TrackEntry.FormatNoteSummary(hit.Annotations, 2);
+                string? wikiTitle = TrackEntry.GetPrimaryWikiTitle(hit.Annotations) ?? hit.DisplayName;
                 if (note.Length > 0 || hit.Annotations is { Count: > 0 })
-                    noteBySpawnId[hit.SpawnId] = (note, wikiTitle, hit.Annotations);
+                    _noteBySpawnId[hit.SpawnId] = (note, wikiTitle, hit.Annotations);
                 vm.UpdateFromHit(hit, _settings.NameMode, lang, tipCopyHit, $"{tipUntrack} ({ruleTag})", note, wikiTitle);
             });
 
@@ -1286,7 +1424,7 @@ public partial class MainWindow : Window
                     string rowNote = string.Empty;
                     string? rowWiki = null;
                     IReadOnlyList<TrackAnnotation>? rowAnns = null;
-                    if (followed && noteBySpawnId.TryGetValue(row.SpawnId, out var info))
+                    if (followed && _noteBySpawnId.Count > 0 && _noteBySpawnId.TryGetValue(row.SpawnId, out var info))
                     {
                         rowNote = info.Note;
                         rowWiki = info.WikiTitle;
@@ -1604,15 +1742,15 @@ public partial class MainWindow : Window
     {
         if (_isClosing) return;
         if (Dispatcher.CheckAccess())
-            ApplyZonePresets(presets);
+            ApplyZonePresets();
         else
-            Dispatcher.BeginInvoke(() => ApplyZonePresets(presets));
+            Dispatcher.BeginInvoke(ApplyZonePresets);
     }
 
-    private void ApplyZonePresets(IReadOnlyDictionary<string, IReadOnlyList<TrackRuleSetting>> presets)
+    private void ApplyZonePresets()
     {
         if (_isClosing) return;
-        _settings = _settings with { ZoneTrackPresets = presets };
+        _settings = _settings with { ZoneTrackPresets = _engine.CurrentSettings.ZoneTrackPresets };
         if (!_smokeTestMode)
             ScheduleSettingsSave();
     }
@@ -1924,16 +2062,22 @@ public partial class MainWindow : Window
 
         if (!_smokeTestMode)
         {
+            Task? inFlightSave;
             lock (_settingsSaveLock)
             {
-                bool needsSave = _settingsDirty || _pendingSaveSnapshot is not null;
                 _pendingSaveSnapshot = null;
-                if (needsSave)
-                {
-                    _settingsDirty = false;
-                    try { _settingsStore.Save(_settings); }
-                    catch (Exception ex) { Program.WriteErrorLog(ex); }
-                }
+                inFlightSave = _activeSaveTask;
+            }
+            if (inFlightSave is not null)
+            {
+                try { inFlightSave.Wait(1000); }
+                catch { }
+            }
+            if (_settingsDirty)
+            {
+                _settingsDirty = false;
+                try { _settingsStore.Save(_settings); }
+                catch (Exception ex) { Program.WriteErrorLog(ex); }
             }
         }
         if (_columnsCollectionChangedHandler is not null)

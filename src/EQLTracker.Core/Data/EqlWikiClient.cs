@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -31,8 +32,11 @@ public sealed partial class EqlWikiClient
     [GeneratedRegex(@"\{\{Loc\|([^}]*)\}\}", RegexOptions.IgnoreCase)]
     private static partial Regex LocTemplateRegex();
 
-    [GeneratedRegex(@"\{\{[^}]*\}\}")]
+    [GeneratedRegex(@"\{\{[^{}]*\}\}")]
     private static partial Regex AnyTemplateRegex();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex MultiSpaceRegex();
 
     public static string BuildWikiUrl(string? titleOrSearch)
     {
@@ -67,19 +71,27 @@ public sealed partial class EqlWikiClient
             throw new InvalidDataException($"HTTP response exceeded {maxBytes} bytes ({len}).");
 
         await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var ms = new MemoryStream();
-        byte[] buffer = new byte[16384];
+        int initialCapacity = resp.Content.Headers.ContentLength is long cl && cl > 0 && cl <= maxBytes ? (int)cl : 0;
+        using var ms = initialCapacity > 0 ? new MemoryStream(initialCapacity) : new MemoryStream();
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(16384);
         int total = 0;
-        while (true)
+        try
         {
-            int read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false);
-            if (read <= 0) break;
-            total += read;
-            if (total > maxBytes)
-                throw new InvalidDataException($"HTTP response exceeded {maxBytes} bytes.");
-            ms.Write(buffer, 0, read);
+            while (true)
+            {
+                int read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+                if (read <= 0) break;
+                total += read;
+                if (total > maxBytes)
+                    throw new InvalidDataException($"HTTP response exceeded {maxBytes} bytes.");
+                ms.Write(buffer, 0, read);
+            }
+            return System.Text.Encoding.UTF8.GetString(ms.GetBuffer(), 0, total);
         }
-        return System.Text.Encoding.UTF8.GetString(ms.GetBuffer(), 0, total);
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     public static async Task<IReadOnlyDictionary<(string NpcFolded, string ItemFolded), DropInstanceType>> FetchZoneDropsAsync(
@@ -100,6 +112,8 @@ public sealed partial class EqlWikiClient
             int offset = 0;
             for (int page = 0; page < 4; page++)
             {
+                if (page > 0)
+                    await Task.Delay(250, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 string offsetPart = offset > 0 ? $"&offset={offset}" : string.Empty;
                 string url = $"{ApiEndpoint}?action=eqldrops&zone={Uri.EscapeDataString(wikiZoneTitle)}&instance={instanceParam}&limit=500{offsetPart}&format=json";
@@ -214,6 +228,30 @@ public sealed partial class EqlWikiClient
                 return list;
             }
 
+            var aliasesByTarget = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            void AddAliasMap(string propertyName)
+            {
+                if (!qEl.TryGetProperty(propertyName, out var arr) || arr.ValueKind != JsonValueKind.Array)
+                    return;
+                foreach (var item in arr.EnumerateArray())
+                {
+                    string from = item.TryGetProperty("from", out var fEl) ? (fEl.GetString() ?? string.Empty) : string.Empty;
+                    string to = item.TryGetProperty("to", out var toEl) ? (toEl.GetString() ?? string.Empty) : string.Empty;
+                    if (string.IsNullOrWhiteSpace(from) || string.IsNullOrWhiteSpace(to))
+                        continue;
+                    if (!aliasesByTarget.TryGetValue(to, out var aliasList))
+                    {
+                        aliasList = [];
+                        aliasesByTarget[to] = aliasList;
+                    }
+                    aliasList.Add(from);
+                    if (aliasesByTarget.TryGetValue(from, out var chained))
+                        aliasList.AddRange(chained);
+                }
+            }
+            AddAliasMap("normalized");
+            AddAliasMap("redirects");
+
             foreach (var page in pagesEl.EnumerateArray())
             {
                 if (page.TryGetProperty("missing", out var mEl) && mEl.ValueKind == JsonValueKind.True)
@@ -249,7 +287,22 @@ public sealed partial class EqlWikiClient
 
                 var parsed = ParseWikitextEntity(title, content, touched);
                 if (parsed is not null)
+                {
+                    var aliasSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (!string.Equals(parsed.Title, title, StringComparison.OrdinalIgnoreCase))
+                        aliasSet.Add(title);
+                    if (aliasesByTarget.TryGetValue(title, out var mapped))
+                    {
+                        foreach (string a in mapped)
+                        {
+                            if (!string.Equals(a, parsed.Title, StringComparison.OrdinalIgnoreCase))
+                                aliasSet.Add(a);
+                        }
+                    }
+                    if (aliasSet.Count > 0)
+                        parsed = parsed with { Aliases = [.. aliasSet] };
                     list.Add(parsed);
+                }
             }
         }
         catch
@@ -374,11 +427,11 @@ public sealed partial class EqlWikiClient
         }
         if (startIdx < 0) return dict;
 
-        // Walk brace depth starting at the target template; only parse "|key=" at depth 1 and stop when depth hits 0
+        // Walk brace/link depth starting at the target template; parse "|key=" at depth 1 outside [[...]] and stop when depth hits 0
         int depth = 0;
+        int linkDepth = 0;
         string? currentKey = null;
         var currentVal = new System.Text.StringBuilder();
-        bool atLineStart = true;
 
         void Flush()
         {
@@ -397,7 +450,6 @@ public sealed partial class EqlWikiClient
                     currentVal.Append("{{");
                 depth++;
                 i++;
-                atLineStart = false;
                 continue;
             }
             if (c == '}' && i + 1 < wikitext.Length && wikitext[i + 1] == '}')
@@ -411,49 +463,48 @@ public sealed partial class EqlWikiClient
                 }
                 if (currentKey is not null)
                     currentVal.Append("}}");
-                atLineStart = false;
+                continue;
+            }
+            if (c == '[' && i + 1 < wikitext.Length && wikitext[i + 1] == '[')
+            {
+                linkDepth++;
+                if (currentKey is not null) currentVal.Append("[[");
+                i++;
+                continue;
+            }
+            if (c == ']' && i + 1 < wikitext.Length && wikitext[i + 1] == ']')
+            {
+                if (linkDepth > 0) linkDepth--;
+                if (currentKey is not null) currentVal.Append("]]");
+                i++;
                 continue;
             }
 
-            if (depth == 1 && atLineStart)
+            if (depth == 1 && linkDepth == 0 && c == '|')
             {
-                if (c is ' ' or '\t')
-                    continue;
-                if (c == '|')
+                int scan = i + 1;
+                int eqPos = -1;
+                while (scan < wikitext.Length)
                 {
-                    int lineEnd = wikitext.IndexOf('\n', i + 1);
-                    if (lineEnd < 0) lineEnd = wikitext.Length;
-                    string restOfLine = wikitext[(i + 1)..lineEnd];
-                    int eq = restOfLine.IndexOf('=');
-                    int braceInKey = eq > 0 ? restOfLine.IndexOf("{{", 0, eq, StringComparison.Ordinal) : -1;
-                    if (eq > 0 && braceInKey < 0)
+                    char sc = wikitext[scan];
+                    if (sc == '=')
+                    {
+                        eqPos = scan;
+                        break;
+                    }
+                    if (sc is '\n' or '\r' or '|' or '{' or '}' or '[' or ']')
+                        break;
+                    scan++;
+                }
+
+                if (eqPos > i + 1)
+                {
+                    string keyCand = wikitext[(i + 1)..eqPos].Trim();
+                    if (keyCand.Length > 0)
                     {
                         Flush();
-                        currentKey = restOfLine[..eq].Trim();
-                        string firstVal = restOfLine[(eq + 1)..];
-                        currentVal.Append(firstVal.TrimStart());
-                        // Re-scan firstVal for nested brace depth changes
-                        for (int j = 0; j + 1 < firstVal.Length; j++)
-                        {
-                            if (firstVal[j] == '{' && firstVal[j + 1] == '{') { depth++; j++; }
-                            else if (firstVal[j] == '}' && firstVal[j + 1] == '}')
-                            {
-                                depth--;
-                                j++;
-                                if (depth <= 0)
-                                {
-                                    // Trim trailing "}}" belonging to outer template close
-                                    int closePos = currentVal.ToString().LastIndexOf("}}", StringComparison.Ordinal);
-                                    if (closePos >= 0) currentVal.Length = closePos;
-                                    Flush();
-                                    return dict;
-                                }
-                            }
-                        }
-                        i = lineEnd;
-                        if (currentKey is not null && lineEnd < wikitext.Length)
-                            currentVal.Append('\n');
-                        atLineStart = true;
+                        currentKey = keyCand;
+                        i = eqPos;
                         continue;
                     }
                 }
@@ -461,8 +512,6 @@ public sealed partial class EqlWikiClient
 
             if (currentKey is not null)
                 currentVal.Append(c);
-
-            atLineStart = c is '\n' or '\r';
         }
         Flush();
         return dict;
@@ -587,6 +636,13 @@ public sealed partial class EqlWikiClient
     public static string CleanWikiMarkup(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        if (raw.AsSpan().IndexOfAny("{[<&'\t\r\n") < 0 &&
+            !raw.Contains("  ", StringComparison.Ordinal) &&
+            !char.IsWhiteSpace(raw[0]) &&
+            !char.IsWhiteSpace(raw[^1]))
+        {
+            return raw;
+        }
         string s = LocTemplateRegex().Replace(raw, m =>
         {
             var parts = m.Groups[1].Value.Split('|');
@@ -618,6 +674,6 @@ public sealed partial class EqlWikiClient
         s = HtmlTagRegex().Replace(s, " ");
         s = s.Replace("'''", string.Empty, StringComparison.Ordinal)
              .Replace("''", string.Empty, StringComparison.Ordinal);
-        return Regex.Replace(WebUtility.HtmlDecode(s), @"\s+", " ").Trim();
+        return MultiSpaceRegex().Replace(WebUtility.HtmlDecode(s), " ").Trim();
     }
 }

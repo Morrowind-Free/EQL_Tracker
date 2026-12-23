@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace EQLTracker.Core.Data;
 
 public enum ExpansionEra
@@ -121,7 +123,8 @@ public sealed record WikiEntitySummary(
     DateTimeOffset TouchedUtc,
     string RespawnText = "",
     IReadOnlyList<string>? PlaceholderNpcs = null,
-    string PlaceholderNote = "");
+    string PlaceholderNote = "",
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Aliases = null);
 
 public sealed record ZoneIndexEntry(
     string ZoneName,

@@ -27,7 +27,25 @@ public sealed record TrackEntry(
     TrackMatchMode MatchMode = TrackMatchMode.Exact,
     IReadOnlyList<TrackAnnotation>? Annotations = null)
 {
-    public string NormalizedKey => MakeKey(Label, MatchMode);
+    private string? _cachedKey;
+    private string? _cachedLabel;
+    private TrackMatchMode _cachedMode;
+
+    public string NormalizedKey
+    {
+        get
+        {
+            string? cached = Volatile.Read(ref _cachedKey);
+            if (cached is not null && ReferenceEquals(_cachedLabel, Label) && _cachedMode == MatchMode)
+                return cached;
+            string key = MakeKey(Label, MatchMode);
+            _cachedLabel = Label;
+            _cachedMode = MatchMode;
+            Volatile.Write(ref _cachedKey, key);
+            return key;
+        }
+    }
+
     public string DisplayTag => MatchMode == TrackMatchMode.Contains ? $"~{Label}" : Label;
     public bool HasAnnotations => Annotations is { Count: > 0 };
 
@@ -46,49 +64,50 @@ public sealed record TrackEntry(
         }
     }
 
-    public string FormatNoteSummary(int maxItems = 2)
+    public string FormatNoteSummary(int maxItems = 2) =>
+        FormatNoteSummary(Annotations, maxItems);
+
+    public static string FormatNoteSummary(IReadOnlyList<TrackAnnotation>? annotations, int maxItems = 2)
     {
-        if (Annotations is not { Count: > 0 })
+        if (maxItems <= 0 || annotations is not { Count: > 0 })
             return string.Empty;
 
-        var parts = new List<string>(Math.Min(maxItems, Annotations.Count));
+        var parts = new List<string>(Math.Min(maxItems, annotations.Count));
         int shown = 0;
-        foreach (var ann in Annotations)
+        int totalValid = 0;
+        foreach (var ann in annotations)
         {
             if (ann.Kind == TrackAnnotationKind.Manual)
                 continue;
+            string piece = string.IsNullOrWhiteSpace(ann.Tag)
+                ? ann.Summary
+                : (string.IsNullOrWhiteSpace(ann.Summary) ? $"[{ann.Tag}]" : $"[{ann.Tag}] {ann.Summary}");
+            if (string.IsNullOrWhiteSpace(piece))
+                continue;
+            totalValid++;
             if (shown < maxItems)
             {
-                string piece = string.IsNullOrWhiteSpace(ann.Tag)
-                    ? ann.Summary
-                    : (string.IsNullOrWhiteSpace(ann.Summary) ? $"[{ann.Tag}]" : $"[{ann.Tag}] {ann.Summary}");
-                if (!string.IsNullOrWhiteSpace(piece))
-                    parts.Add(piece);
+                parts.Add(piece);
                 shown++;
             }
-            else
-            {
-                int remaining = Annotations.Count(a => a.Kind != TrackAnnotationKind.Manual) - shown;
-                if (remaining > 0)
-                    parts.Add($"+{remaining}");
-                break;
-            }
         }
+        int remaining = totalValid - shown;
+        if (remaining > 0 && shown > 0)
+            parts.Add($"+{remaining}");
         return string.Join(" · ", parts);
     }
 
-    public string? PrimaryWikiTitle
+    public string? PrimaryWikiTitle => GetPrimaryWikiTitle(Annotations);
+
+    public static string? GetPrimaryWikiTitle(IReadOnlyList<TrackAnnotation>? annotations)
     {
-        get
+        if (annotations is not { Count: > 0 }) return null;
+        foreach (var ann in annotations)
         {
-            if (Annotations is not { Count: > 0 }) return null;
-            foreach (var ann in Annotations)
-            {
-                if (!string.IsNullOrWhiteSpace(ann.WikiTitle))
-                    return ann.WikiTitle;
-            }
-            return null;
+            if (!string.IsNullOrWhiteSpace(ann.WikiTitle))
+                return ann.WikiTitle;
         }
+        return null;
     }
 
     public static string MakeKey(string label, TrackMatchMode mode)
@@ -140,6 +159,14 @@ public sealed class TrackSet
 
     public bool AddEntry(string label, TrackMatchMode matchMode = TrackMatchMode.Exact)
     {
+        if (!AddEntryCore(label, matchMode))
+            return false;
+        RebuildCaches();
+        return true;
+    }
+
+    private bool AddEntryCore(string label, TrackMatchMode matchMode)
+    {
         string cleanLabel = label?.Trim() ?? string.Empty;
         string labelFolded = NameMatcher.FoldName(cleanLabel);
         if (labelFolded.Length == 0) return false;
@@ -158,14 +185,12 @@ public sealed class TrackSet
                 };
                 merged.AddRange(existingAnns);
                 _entries[existingIdx] = CreateInternalEntry(entryKey, existing.PublicEntry.Label, labelFolded, matchMode, merged);
-                RebuildCaches();
                 return true;
             }
             return false;
         }
 
         _entries.Add(CreateInternalEntry(entryKey, cleanLabel, labelFolded, matchMode, null));
-        RebuildCaches();
         return true;
     }
 
@@ -249,7 +274,14 @@ public sealed class TrackSet
         {
             var current = _entries[i].PublicEntry;
             if (current.Annotations is not { Count: > 0 })
+            {
+                if (kind == TrackAnnotationKind.Manual)
+                {
+                    _entries.RemoveAt(i);
+                    changed++;
+                }
                 continue;
+            }
 
             var remaining = current.Annotations.Where(a => a.Kind != kind).ToList();
             if (remaining.Count == current.Annotations.Count)
@@ -281,8 +313,15 @@ public sealed class TrackSet
         var list = new List<TrackEntry>();
         foreach (var e in _entries)
         {
-            if (e.PublicEntry.Annotations is { Count: > 0 } anns && anns.Any(a => a.Kind == kind))
+            if (e.PublicEntry.Annotations is not { Count: > 0 } anns)
+            {
+                if (kind == TrackAnnotationKind.Manual)
+                    list.Add(e.PublicEntry);
+            }
+            else if (anns.Any(a => a.Kind == kind))
+            {
                 list.Add(e.PublicEntry);
+            }
         }
         return list;
     }
@@ -292,9 +331,11 @@ public sealed class TrackSet
         int added = 0;
         foreach (string name in rawNames)
         {
-            if (AddEntry(name, matchMode))
+            if (AddEntryCore(name, matchMode))
                 added++;
         }
+        if (added > 0)
+            RebuildCaches();
         return added;
     }
 
@@ -402,12 +443,15 @@ public sealed class TrackSet
             pi = NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fi));
             plainHit = (pd.Length > 0 && _plainMatchSet.Contains(pd)) ||
                        (pi.Length > 0 && _plainMatchSet.Contains(pi));
-            if (!plainHit && _baseMatchSet.Count > 0)
+            if (_baseMatchSet.Count > 0)
             {
                 bd = NameMatcher.StripLeadingArticle(pd);
                 bi = NameMatcher.StripLeadingArticle(pi);
-                plainHit = (bd.Length >= 3 && _baseMatchSet.Contains(bd)) ||
-                           (bi.Length >= 3 && _baseMatchSet.Contains(bi));
+                if (!plainHit)
+                {
+                    plainHit = (bd.Length >= 3 && _baseMatchSet.Contains(bd)) ||
+                               (bi.Length >= 3 && _baseMatchSet.Contains(bi));
+                }
             }
         }
 
@@ -431,6 +475,66 @@ public sealed class TrackSet
         }
 
         return null;
+    }
+
+    public TrackEntry? FindAndCollectMatches(string? displayName, string? internalName, HashSet<string> matchedKeys)
+    {
+        if (_entries.Count == 0) return null;
+
+        string fd = NameMatcher.FoldName(displayName);
+        string fi = NameMatcher.FoldName(internalName);
+        bool foldedHit = (fd.Length > 0 && _foldedMatchSet.Contains(fd)) ||
+                         (fi.Length > 0 && _foldedMatchSet.Contains(fi));
+
+        string pd = string.Empty;
+        string pi = string.Empty;
+        string bd = string.Empty;
+        string bi = string.Empty;
+        bool plainHit = false;
+        if (_plainMatchSet.Count > 0 || _baseMatchSet.Count > 0)
+        {
+            pd = NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fd));
+            pi = NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fi));
+            plainHit = (pd.Length > 0 && _plainMatchSet.Contains(pd)) ||
+                       (pi.Length > 0 && _plainMatchSet.Contains(pi));
+            if (_baseMatchSet.Count > 0)
+            {
+                bd = NameMatcher.StripLeadingArticle(pd);
+                bi = NameMatcher.StripLeadingArticle(pi);
+                if (!plainHit)
+                {
+                    plainHit = (bd.Length >= 3 && _baseMatchSet.Contains(bd)) ||
+                               (bi.Length >= 3 && _baseMatchSet.Contains(bi));
+                }
+            }
+        }
+
+        TrackEntry? firstExact = null;
+        if (foldedHit || plainHit)
+        {
+            foreach (var entry in _entries)
+            {
+                if (entry.MatchMode != TrackMatchMode.Exact) continue;
+                if (EntryMatchesFolded(entry, fd, fi, pd, pi, bd, bi))
+                {
+                    firstExact ??= entry.PublicEntry;
+                    matchedKeys.Add(entry.EntryKey);
+                }
+            }
+        }
+
+        TrackEntry? firstContains = null;
+        foreach (var c in _containsEntries)
+        {
+            if ((fd.Length > 0 && fd.Contains(c.LabelFolded, StringComparison.Ordinal)) ||
+                (fi.Length > 0 && fi.Contains(c.LabelFolded, StringComparison.Ordinal)))
+            {
+                firstContains ??= c.PublicEntry;
+                matchedKeys.Add(c.EntryKey);
+            }
+        }
+
+        return firstExact ?? firstContains;
     }
 
     public void CollectMatchedEntryKeys(string? displayName, string? internalName, HashSet<string> matchedKeys)

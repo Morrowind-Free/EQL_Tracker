@@ -27,9 +27,14 @@ public sealed class GameDataCacheStore
     private List<ZoneIndexEntry> _zoneIndex = [];
     private Dictionary<string, List<BisItemInfo>> _bisByZone = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, WikiEntitySummary> _npcsByFolded = new(StringComparer.Ordinal);
+    private Dictionary<string, WikiEntitySummary> _npcAliasesByFolded = new(StringComparer.Ordinal);
+    private Dictionary<string, WikiEntitySummary> _npcsByNoHash = new(StringComparer.Ordinal);
+    private Dictionary<string, WikiEntitySummary> _npcsByBase = new(StringComparer.Ordinal);
     private Dictionary<string, WikiEntitySummary> _itemsByFolded = new(StringComparer.Ordinal);
+    private Dictionary<string, WikiEntitySummary> _itemAliasesByFolded = new(StringComparer.Ordinal);
 
-    private readonly Dictionary<BisEraMode, IReadOnlyList<BisItemInfo>> _rankedCache = [];
+    private readonly Dictionary<BisEraMode, (IReadOnlyList<BisItemInfo> All, Dictionary<string, IReadOnlyList<BisItemInfo>> ByZone)> _rankedCache = [];
+    private long _bisVersion;
     private bool _wikiDirty;
     private bool _manifestDirty;
     private long _cachedDiskBytes;
@@ -123,6 +128,7 @@ public sealed class GameDataCacheStore
         var wikiPack = ReadGzipJson<WikiEntityPack>(Path.Combine(_cacheDir, "wiki-entities.json.gz"));
         var npcs = new Dictionary<string, WikiEntitySummary>(StringComparer.Ordinal);
         var items = new Dictionary<string, WikiEntitySummary>(StringComparer.Ordinal);
+        bool sanitizedAnyWiki = false;
         if (wikiPack is not null)
         {
             if (wikiPack.Npcs is not null)
@@ -130,7 +136,7 @@ public sealed class GameDataCacheStore
                 foreach (var npc in wikiPack.Npcs)
                 {
                     if (npc is null) continue;
-                    var cleanNpc = SanitizeWikiSummary(npc);
+                    var cleanNpc = NeedsWikiCleanup(npc) ? SanitizeWikiSummaryAndTrack(npc, ref sanitizedAnyWiki) : npc;
                     string f = NameMatcher.FoldName(cleanNpc.Title);
                     if (f.Length > 0) npcs[f] = cleanNpc;
                 }
@@ -140,7 +146,7 @@ public sealed class GameDataCacheStore
                 foreach (var item in wikiPack.Items)
                 {
                     if (item is null) continue;
-                    var cleanItem = SanitizeWikiSummary(item);
+                    var cleanItem = NeedsWikiCleanup(item) ? SanitizeWikiSummaryAndTrack(item, ref sanitizedAnyWiki) : item;
                     string f = NameMatcher.FoldName(cleanItem.Title);
                     if (f.Length > 0) items[f] = cleanItem;
                 }
@@ -148,7 +154,7 @@ public sealed class GameDataCacheStore
         }
 
         bool hadDiskState = File.Exists(Path.Combine(_cacheDir, "manifest.json")) || mergedLegacyBis || File.Exists(legacyBisPath);
-        if (hadDiskState && (migratedSchema2 || migratedSchema3 || mergedLegacyBis || File.Exists(legacyBisPath)))
+        if (hadDiskState && (migratedSchema2 || migratedSchema3 || mergedLegacyBis || File.Exists(legacyBisPath) || sanitizedAnyWiki))
         {
             lock (_ioLock)
             {
@@ -164,6 +170,8 @@ public sealed class GameDataCacheStore
                     WriteGzipJson(Path.Combine(_cacheDir, "epic.json.gz"), epics);
                 if (migratedSchema3 && File.Exists(Path.Combine(_cacheDir, "races.json.gz")))
                     WriteGzipJson(Path.Combine(_cacheDir, "races.json.gz"), races);
+                if (sanitizedAnyWiki && File.Exists(Path.Combine(_cacheDir, "wiki-entities.json.gz")))
+                    WriteGzipJson(Path.Combine(_cacheDir, "wiki-entities.json.gz"), new WikiEntityPack([.. npcs.Values], [.. items.Values]));
                 if (migratedSchema2 || migratedSchema3)
                     WriteManifestFile(manifest);
                 if (File.Exists(legacyBisPath))
@@ -184,6 +192,8 @@ public sealed class GameDataCacheStore
             _bisByZone = bisByZone;
             _npcsByFolded = npcs;
             _itemsByFolded = items;
+            RebuildWikiSecondaryIndicesLocked();
+            _bisVersion++;
             _rankedCache.Clear();
             _cachedDiskBytes = bytes;
         }
@@ -259,30 +269,70 @@ public sealed class GameDataCacheStore
     public IReadOnlyList<BisItemInfo> GetBisForZone(string canonicalZoneKey, BisEraMode era = BisEraMode.Kunark55)
     {
         if (string.IsNullOrWhiteSpace(canonicalZoneKey)) return [];
-        var all = GetAllBisRanked(era);
-        return all.Where(b => string.Equals(b.CanonicalZoneKey, canonicalZoneKey, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var (_, byZone) = GetOrBuildRanked(era);
+        return byZone.TryGetValue(canonicalZoneKey.Trim(), out var list) ? list : [];
     }
 
-    public IReadOnlyList<BisItemInfo> GetAllBisRanked(BisEraMode era)
+    public IReadOnlyList<BisItemInfo> GetAllBisRanked(BisEraMode era) =>
+        GetOrBuildRanked(era).All;
+
+    private (IReadOnlyList<BisItemInfo> All, Dictionary<string, IReadOnlyList<BisItemInfo>> ByZone) GetOrBuildRanked(BisEraMode era)
     {
-        List<BisItemInfo> snapshot;
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            List<BisItemInfo> snapshot;
+            long version;
+            lock (_sync)
+            {
+                if (_rankedCache.TryGetValue(era, out var cached))
+                    return cached;
+
+                version = _bisVersion;
+                snapshot = new List<BisItemInfo>(256);
+                foreach (var list in _bisByZone.Values)
+                    snapshot.AddRange(list);
+            }
+
+            // Compute ranking outside lock, then store only if _bisByZone did not change concurrently
+            var ranked = BisRankingEngine.RankForEra(snapshot, era);
+            var byZoneTmp = new Dictionary<string, List<BisItemInfo>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in ranked)
+            {
+                if (string.IsNullOrWhiteSpace(item.CanonicalZoneKey)) continue;
+                if (!byZoneTmp.TryGetValue(item.CanonicalZoneKey, out var zlist))
+                {
+                    zlist = [];
+                    byZoneTmp[item.CanonicalZoneKey] = zlist;
+                }
+                zlist.Add(item);
+            }
+            var byZone = new Dictionary<string, IReadOnlyList<BisItemInfo>>(byZoneTmp.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in byZoneTmp)
+                byZone[kv.Key] = kv.Value;
+
+            var entry = (ranked, byZone);
+            lock (_sync)
+            {
+                if (_bisVersion == version)
+                {
+                    _rankedCache[era] = entry;
+                    return entry;
+                }
+            }
+        }
+
+        // Contended fallback: return fresh without poisoning cache
+        List<BisItemInfo> finalSnap;
         lock (_sync)
         {
             if (_rankedCache.TryGetValue(era, out var cached))
                 return cached;
-
-            snapshot = new List<BisItemInfo>(256);
+            finalSnap = new List<BisItemInfo>(256);
             foreach (var list in _bisByZone.Values)
-                snapshot.AddRange(list);
+                finalSnap.AddRange(list);
         }
-
-        // Compute ranking outside lock, then store
-        var ranked = BisRankingEngine.RankForEra(snapshot, era);
-        lock (_sync)
-        {
-            _rankedCache[era] = ranked;
-            return ranked;
-        }
+        var finalRanked = BisRankingEngine.RankForEra(finalSnap, era);
+        return (finalRanked, new Dictionary<string, IReadOnlyList<BisItemInfo>>(StringComparer.OrdinalIgnoreCase));
     }
 
     public ZoneGuideAvailability GetZoneAvailability(string? canonicalZoneKey, BisEraMode era, bool bisOnlyGlobalTop)
@@ -290,26 +340,31 @@ public sealed class GameDataCacheStore
         if (string.IsNullOrWhiteSpace(canonicalZoneKey))
             return new ZoneGuideAvailability(0, 0, 0, false);
 
-        int epicCount;
-        int raceCount;
+        int epicCount = 0;
+        int raceCount = 0;
         bool hasBisCache;
         lock (_sync)
         {
-            epicCount = _epics.Count(e => string.Equals(e.CanonicalZoneKey, canonicalZoneKey, StringComparison.OrdinalIgnoreCase));
-            raceCount = _races.Count(r => string.Equals(r.CanonicalZoneKey, canonicalZoneKey, StringComparison.OrdinalIgnoreCase));
+            foreach (var e in _epics)
+            {
+                if (string.Equals(e.CanonicalZoneKey, canonicalZoneKey, StringComparison.OrdinalIgnoreCase))
+                    epicCount++;
+            }
+            foreach (var r in _races)
+            {
+                if (string.Equals(r.CanonicalZoneKey, canonicalZoneKey, StringComparison.OrdinalIgnoreCase))
+                    raceCount++;
+            }
             hasBisCache = _manifest.CachedZoneBisUtc.ContainsKey(canonicalZoneKey) ||
-                          _bisByZone.TryGetValue(canonicalZoneKey, out var rawList) && rawList.Count > 0;
+                          (_bisByZone.TryGetValue(canonicalZoneKey, out var rawList) && rawList.Count > 0);
         }
 
         int bisCount = 0;
-        var rankedBis = GetAllBisRanked(era);
-        foreach (var b in rankedBis)
+        var zoneBis = GetBisForZone(canonicalZoneKey, era);
+        for (int i = 0; i < zoneBis.Count; i++)
         {
-            if (string.Equals(b.CanonicalZoneKey, canonicalZoneKey, StringComparison.OrdinalIgnoreCase) &&
-                (!bisOnlyGlobalTop || b.IsEndgameBiS))
-            {
+            if (!bisOnlyGlobalTop || zoneBis[i].IsEndgameBiS)
                 bisCount++;
-            }
         }
 
         return new ZoneGuideAvailability(epicCount, raceCount, bisCount, hasBisCache);
@@ -325,16 +380,34 @@ public sealed class GameDataCacheStore
         }
     }
 
+    public bool HasNonEmptyBisForZone(string canonicalZoneKey)
+    {
+        if (string.IsNullOrWhiteSpace(canonicalZoneKey)) return false;
+        lock (_sync)
+        {
+            return _bisByZone.TryGetValue(canonicalZoneKey, out var list) && list.Count > 0;
+        }
+    }
+
     public WikiEntitySummary? FindNpc(string? npcName)
     {
         string folded = NameMatcher.FoldName(npcName);
         if (folded.Length == 0) return null;
         string plain = NameMatcher.PlainFromFolded(folded);
+        string noHash = NameMatcher.StripLeadingHash(plain);
+        string baseName = NameMatcher.StripLeadingArticle(noHash);
 
         lock (_sync)
         {
             if (_npcsByFolded.TryGetValue(folded, out var hit)) return hit;
-            if (plain.Length > 0 && _npcsByFolded.TryGetValue(plain, out hit)) return hit;
+            if (_npcAliasesByFolded.TryGetValue(folded, out hit)) return hit;
+            if (plain.Length > 0 && plain != folded)
+            {
+                if (_npcsByFolded.TryGetValue(plain, out hit)) return hit;
+                if (_npcAliasesByFolded.TryGetValue(plain, out hit)) return hit;
+            }
+            if (noHash.Length > 0 && _npcsByNoHash.TryGetValue(noHash, out hit)) return hit;
+            if (baseName.Length >= 3 && _npcsByBase.TryGetValue(baseName, out hit)) return hit;
             return null;
         }
     }
@@ -346,7 +419,9 @@ public sealed class GameDataCacheStore
 
         lock (_sync)
         {
-            return _itemsByFolded.TryGetValue(folded, out var hit) ? hit : null;
+            if (_itemsByFolded.TryGetValue(folded, out var hit)) return hit;
+            if (_itemAliasesByFolded.TryGetValue(folded, out hit)) return hit;
+            return null;
         }
     }
 
@@ -366,7 +441,10 @@ public sealed class GameDataCacheStore
             {
                 if (string.IsNullOrWhiteSpace(npcTitle) || titles.Count >= maxCount) return;
                 string f = NameMatcher.FoldName(npcTitle);
-                if (f.Length == 0 || (onlyMissing && _npcsByFolded.ContainsKey(f)) || !seen.Add(f)) return;
+                if (f.Length == 0 || !seen.Add(f)) return;
+                if (onlyMissing && (_npcsByFolded.ContainsKey(f) || _npcAliasesByFolded.ContainsKey(f) ||
+                                    _npcsByNoHash.ContainsKey(NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(f)))))
+                    return;
                 titles.Add(npcTitle);
             }
 
@@ -470,6 +548,7 @@ public sealed class GameDataCacheStore
             {
                 zoneCopy = [.. items];
                 _bisByZone[canonicalZoneKey] = zoneCopy;
+                _bisVersion++;
                 _rankedCache.Clear();
 
                 foreach (var s in itemSummaries)
@@ -478,6 +557,7 @@ public sealed class GameDataCacheStore
                     if (f.Length > 0)
                     {
                         _itemsByFolded[f] = s;
+                        IndexItemAliasesLocked(s);
                         _wikiDirty = true;
                     }
                 }
@@ -524,9 +604,15 @@ public sealed class GameDataCacheStore
                 string f = NameMatcher.FoldName(s.Title);
                 if (f.Length == 0) continue;
                 if (s.Kind == WikiEntityKind.Npc)
+                {
                     _npcsByFolded[f] = s;
+                    IndexNpcAliasesLocked(f, s);
+                }
                 else
+                {
                     _itemsByFolded[f] = s;
+                    IndexItemAliasesLocked(s);
+                }
                 any = true;
             }
             if (any)
@@ -592,7 +678,12 @@ public sealed class GameDataCacheStore
                 _zoneIndex.Clear();
                 _bisByZone.Clear();
                 _npcsByFolded.Clear();
+                _npcAliasesByFolded.Clear();
+                _npcsByNoHash.Clear();
+                _npcsByBase.Clear();
                 _itemsByFolded.Clear();
+                _itemAliasesByFolded.Clear();
+                _bisVersion++;
                 _rankedCache.Clear();
                 _manifest = new GameDataManifest();
                 _wikiDirty = false;
@@ -800,6 +891,105 @@ public sealed class GameDataCacheStore
             sanitized[zoneKey] = next;
         }
         return sanitized;
+    }
+
+    private void RebuildWikiSecondaryIndicesLocked()
+    {
+        _npcAliasesByFolded.Clear();
+        _npcsByNoHash.Clear();
+        _npcsByBase.Clear();
+        _itemAliasesByFolded.Clear();
+
+        foreach (var (folded, s) in _npcsByFolded)
+            IndexNpcAliasesLocked(folded, s);
+        foreach (var s in _itemsByFolded.Values)
+            IndexItemAliasesLocked(s);
+    }
+
+    private void IndexNpcAliasesLocked(string titleFolded, WikiEntitySummary s)
+    {
+        RegisterNpcKeyLocked(titleFolded, s, isPrimaryTitle: true);
+        if (s.Aliases is { Count: > 0 })
+        {
+            foreach (string alias in s.Aliases)
+            {
+                string af = NameMatcher.FoldName(alias);
+                if (af.Length > 0)
+                    RegisterNpcKeyLocked(af, s, isPrimaryTitle: false);
+            }
+        }
+    }
+
+    private void RegisterNpcKeyLocked(string folded, WikiEntitySummary s, bool isPrimaryTitle)
+    {
+        if (!isPrimaryTitle)
+            _npcAliasesByFolded.TryAdd(folded, s);
+
+        string plain = NameMatcher.PlainFromFolded(folded);
+        if (plain.Length > 0 && plain != folded)
+            _npcAliasesByFolded.TryAdd(plain, s);
+
+        string noHash = NameMatcher.StripLeadingHash(plain);
+        if (noHash.Length > 0)
+            _npcsByNoHash.TryAdd(noHash, s);
+
+        string baseName = NameMatcher.StripLeadingArticle(noHash);
+        if (baseName.Length >= 3)
+            _npcsByBase.TryAdd(baseName, s);
+    }
+
+    private void IndexItemAliasesLocked(WikiEntitySummary s)
+    {
+        if (s.Aliases is not { Count: > 0 }) return;
+        foreach (string alias in s.Aliases)
+        {
+            string af = NameMatcher.FoldName(alias);
+            if (af.Length > 0)
+                _itemAliasesByFolded.TryAdd(af, s);
+        }
+    }
+
+    private static bool NeedsWikiCleanup(WikiEntitySummary s)
+    {
+        if (NeedsMarkupCleanup(s.Title) || NeedsMarkupCleanup(s.ZoneText) ||
+            NeedsMarkupCleanup(s.LocationText) || NeedsMarkupCleanup(s.SpecialText))
+        {
+            return true;
+        }
+        if (s.SummaryLines is not null)
+        {
+            foreach (string line in s.SummaryLines)
+            {
+                if (NeedsMarkupCleanup(line))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool NeedsMarkupCleanup(string? s)
+    {
+        if (string.IsNullOrEmpty(s)) return false;
+        return s.AsSpan().IndexOfAny("{[<&'\t\r\n") >= 0 ||
+               s.Contains("  ", StringComparison.Ordinal) ||
+               char.IsWhiteSpace(s[0]) ||
+               char.IsWhiteSpace(s[^1]);
+    }
+
+    private static WikiEntitySummary SanitizeWikiSummaryAndTrack(WikiEntitySummary summary, ref bool modified)
+    {
+        var cleaned = SanitizeWikiSummary(summary);
+        if (!ReferenceEquals(cleaned, summary) &&
+            (!string.Equals(cleaned.Title, summary.Title, StringComparison.Ordinal) ||
+             !string.Equals(cleaned.ZoneText, summary.ZoneText, StringComparison.Ordinal) ||
+             !string.Equals(cleaned.LocationText, summary.LocationText, StringComparison.Ordinal) ||
+             !string.Equals(cleaned.SpecialText, summary.SpecialText, StringComparison.Ordinal) ||
+             cleaned.SummaryLines.Count != (summary.SummaryLines?.Count ?? 0) ||
+             !cleaned.SummaryLines.SequenceEqual(summary.SummaryLines ?? [])))
+        {
+            modified = true;
+        }
+        return cleaned;
     }
 
     private static WikiEntitySummary SanitizeWikiSummary(WikiEntitySummary summary)

@@ -46,6 +46,8 @@ public static class MiniMapLabelLayout
     private const double RemoteClusterMinSeparationPx = 120.0;
     private const int FloodNameThreshold = 4;
 
+    private const double ViewportCullMarginPx = 12.0;
+
     private sealed class Cluster
     {
         public required MiniMapHitMarker Lead { get; init; }
@@ -63,37 +65,67 @@ public static class MiniMapLabelLayout
         if (markers.Count == 0 || canvasWidth <= 20 || canvasHeight <= 20)
             return new MiniMapLabelLayoutResult([], new HashSet<uint>());
 
+        var visibleMarkers = new List<MiniMapHitMarker>(markers.Count);
+        double maxX = canvasWidth + ViewportCullMarginPx;
+        double maxY = canvasHeight + ViewportCullMarginPx;
+        for (int i = 0; i < markers.Count; i++)
+        {
+            var m = markers[i];
+            if (double.IsFinite(m.ScreenX) && double.IsFinite(m.ScreenY) &&
+                m.ScreenX >= -ViewportCullMarginPx && m.ScreenX <= maxX &&
+                m.ScreenY >= -ViewportCullMarginPx && m.ScreenY <= maxY)
+            {
+                visibleMarkers.Add(m);
+            }
+        }
+
+        if (visibleMarkers.Count == 0)
+            return new MiniMapLabelLayoutResult([], new HashSet<uint>());
+
+        visibleMarkers.Sort(static (a, b) =>
+        {
+            int leadCmp = b.IsLead.CompareTo(a.IsLead);
+            if (leadCmp != 0) return leadCmp;
+            int prioCmp = a.Priority.CompareTo(b.Priority);
+            if (prioCmp != 0) return prioCmp;
+            int distCmp = a.Distance.CompareTo(b.Distance);
+            if (distCmp != 0) return distCmp;
+            return a.SpawnId.CompareTo(b.SpawnId);
+        });
+
         string effectiveMode = mode is "nearest_per_name" or "compact_all" ? mode : "smart";
 
         List<Cluster> candidates;
         if (effectiveMode == "compact_all")
         {
-            candidates = markers
-                .Select(m =>
-                {
-                    var c = new Cluster { Lead = m };
-                    c.MemberIds.Add(m.SpawnId);
-                    return c;
-                })
-                .ToList();
+            candidates = new List<Cluster>(visibleMarkers.Count);
+            for (int i = 0; i < visibleMarkers.Count; i++)
+            {
+                var m = visibleMarkers[i];
+                var c = new Cluster { Lead = m };
+                c.MemberIds.Add(m.SpawnId);
+                candidates.Add(c);
+            }
         }
         else if (effectiveMode == "nearest_per_name")
         {
-            candidates = BuildNearestPerNameClusters(markers);
+            candidates = BuildNearestPerNameClusters(visibleMarkers);
         }
         else
         {
-            candidates = BuildSmartClusters(markers);
+            candidates = BuildSmartClusters(visibleMarkers);
         }
 
         // Order by lead target first, then priority (annotated > normal), then distance ascending
-        candidates.Sort((a, b) =>
+        candidates.Sort(static (a, b) =>
         {
             int leadCmp = b.Lead.IsLead.CompareTo(a.Lead.IsLead);
             if (leadCmp != 0) return leadCmp;
             int prioCmp = a.Lead.Priority.CompareTo(b.Lead.Priority);
             if (prioCmp != 0) return prioCmp;
-            return a.MinDistance.CompareTo(b.MinDistance);
+            int distCmp = a.MinDistance.CompareTo(b.MinDistance);
+            if (distCmp != 0) return distCmp;
+            return a.Lead.SpawnId.CompareTo(b.Lead.SpawnId);
         });
 
         var placed = new List<MiniMapPlacedLabel>(candidates.Count);
@@ -140,11 +172,12 @@ public static class MiniMapLabelLayout
         return new MiniMapLabelLayoutResult(placed, labelledIds);
     }
 
-    private static List<Cluster> BuildNearestPerNameClusters(IReadOnlyList<MiniMapHitMarker> markers)
+    private static List<Cluster> BuildNearestPerNameClusters(List<MiniMapHitMarker> sortedMarkers)
     {
         var byName = new Dictionary<string, Cluster>(StringComparer.Ordinal);
-        foreach (var m in markers.OrderBy(x => x.Distance))
+        for (int i = 0; i < sortedMarkers.Count; i++)
         {
+            var m = sortedMarkers[i];
             string key = m.FoldedName;
             if (!byName.TryGetValue(key, out var cluster))
             {
@@ -156,14 +189,15 @@ public static class MiniMapLabelLayout
         return [.. byName.Values];
     }
 
-    private static List<Cluster> BuildSmartClusters(IReadOnlyList<MiniMapHitMarker> markers)
+    private static List<Cluster> BuildSmartClusters(List<MiniMapHitMarker> sortedMarkers)
     {
         // Group nearby identically-named markers within ClusterRadiusPx
         var clustersByName = new Dictionary<string, List<Cluster>>(StringComparer.Ordinal);
         const double radiusSq = ClusterRadiusPx * ClusterRadiusPx;
 
-        foreach (var m in markers.OrderBy(x => x.Distance))
+        for (int i = 0; i < sortedMarkers.Count; i++)
         {
+            var m = sortedMarkers[i];
             string key = m.FoldedName;
             if (!clustersByName.TryGetValue(key, out var list))
             {

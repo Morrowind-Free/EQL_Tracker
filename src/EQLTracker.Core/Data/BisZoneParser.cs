@@ -46,6 +46,9 @@ public static partial class BisZoneParser
     [GeneratedRegex(@"Levels\s+(\d+)(?:[–\-](\d+)|(\+))?", RegexOptions.IgnoreCase)]
     private static partial Regex LevelRangeRegex();
 
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex MultiSpaceRegex();
+
     private static readonly string[] KnownSlots =
     [
         "PRIMARY", "SECONDARY", "RANGE", "AMMO", "HEAD", "FACE", "EAR", "NECK",
@@ -82,9 +85,11 @@ public static partial class BisZoneParser
             string zoneName = sm.Success ? CleanText(sm.Groups[1].Value) : slug;
             bool hasRaidFlag = inner.Contains("index-zone-flag-raid", StringComparison.OrdinalIgnoreCase);
 
-            ZoneAliasRegistry.TryResolveByText(zoneName, out var zid);
-            if (string.IsNullOrEmpty(zid.BaseZoneKey))
-                ZoneAliasRegistry.TryResolveByText(slug, out zid);
+            if (!ZoneAliasRegistry.TryResolveByText(zoneName, out var zid) &&
+                ZoneAliasRegistry.TryResolveByText(slug, out var slugZid))
+            {
+                zid = slugZid;
+            }
 
             ExpansionEra era = ExpansionEra.Classic;
             for (int i = continentPositions.Count - 1; i >= 0; i--)
@@ -134,13 +139,16 @@ public static partial class BisZoneParser
         if (string.IsNullOrWhiteSpace(html))
             return ([], []);
 
-        ZoneAliasRegistry.TryResolveByText(zoneName, out var zid);
-        if (string.IsNullOrEmpty(zid.BaseZoneKey))
-            ZoneAliasRegistry.TryResolveByText(slug, out zid);
+        if (!ZoneAliasRegistry.TryResolveByText(zoneName, out var zid) &&
+            ZoneAliasRegistry.TryResolveByText(slug, out var slugZid))
+        {
+            zid = slugZid;
+        }
         string canonicalKey = !string.IsNullOrWhiteSpace(canonicalZoneKeyOverride)
             ? canonicalZoneKeyOverride.Trim().ToLowerInvariant()
             : zid.BaseZoneKey;
 
+        var dropIndex = BuildDropIndex(wikiDropInstances);
         var tipMap = ParseTooltipData(html);
         var items = new List<BisItemInfo>();
         var itemSummaries = new List<WikiEntitySummary>();
@@ -210,7 +218,7 @@ public static partial class BisZoneParser
                 {
                     string cleanNpc = src.CleanNpc;
                     DropInstanceType instance = ResolveInstanceType(
-                        cleanNpc, itemName, zoneHasRaidFlag, zid.Mode == ZoneInstanceMode.Raid, wikiDropInstances);
+                        cleanNpc, src.WikiTitle, itemName, zoneHasRaidFlag, zid.Mode == ZoneInstanceMode.Raid, wikiDropInstances, dropIndex);
 
                     string dedupKey = $"{category}|{itemName}|{cleanNpc}";
                     if (!seenItems.Add(dedupKey))
@@ -305,17 +313,58 @@ public static partial class BisZoneParser
         return map;
     }
 
+    private sealed record WikiDropIndex(
+        Dictionary<(string NormNpc, string ItemFolded), DropInstanceType> ByNormNpcAndItem,
+        Dictionary<string, DropInstanceType> ByItemOnly);
+
+    private static WikiDropIndex? BuildDropIndex(
+        IReadOnlyDictionary<(string NpcFolded, string ItemFolded), DropInstanceType>? wikiDrops)
+    {
+        if (wikiDrops is null || wikiDrops.Count == 0) return null;
+
+        var byNormNpc = new Dictionary<(string NormNpc, string ItemFolded), DropInstanceType>(wikiDrops.Count);
+        var byItem = new Dictionary<string, DropInstanceType>(StringComparer.Ordinal);
+        var mixedItems = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var kv in wikiDrops)
+        {
+            string normNpc = NormalizeNpcDropKey(kv.Key.NpcFolded);
+            var normKey = (normNpc, kv.Key.ItemFolded);
+            if (!byNormNpc.TryGetValue(normKey, out var existing) ||
+                existing == DropInstanceType.Unknown ||
+                (existing == DropInstanceType.Normal && kv.Value == DropInstanceType.Raid))
+            {
+                byNormNpc[normKey] = kv.Value;
+            }
+
+            if (kv.Value != DropInstanceType.Unknown && !mixedItems.Contains(kv.Key.ItemFolded))
+            {
+                if (!byItem.TryGetValue(kv.Key.ItemFolded, out var prevItemType))
+                    byItem[kv.Key.ItemFolded] = kv.Value;
+                else if (prevItemType != kv.Value)
+                {
+                    mixedItems.Add(kv.Key.ItemFolded);
+                    byItem[kv.Key.ItemFolded] = DropInstanceType.Unknown;
+                }
+            }
+        }
+
+        return new WikiDropIndex(byNormNpc, byItem);
+    }
+
     private static DropInstanceType ResolveInstanceType(
         string npc,
+        string? rawWikiTitle,
         string item,
         bool zoneHasRaidFlag,
         bool inherentlyRaidZone,
-        IReadOnlyDictionary<(string NpcFolded, string ItemFolded), DropInstanceType>? wikiDrops)
+        IReadOnlyDictionary<(string NpcFolded, string ItemFolded), DropInstanceType>? wikiDrops,
+        WikiDropIndex? dropIndex)
     {
         if (inherentlyRaidZone)
             return DropInstanceType.Raid;
 
-        if (wikiDrops is not null && wikiDrops.Count > 0)
+        if (wikiDrops is not null && dropIndex is not null)
         {
             string nf = Tracking.NameMatcher.FoldName(npc);
             string nfNorm = NormalizeNpcDropKey(nf);
@@ -324,31 +373,17 @@ public static partial class BisZoneParser
                 return exact;
             if (nfNorm != nf && wikiDrops.TryGetValue((nfNorm, itf), out exact))
                 return exact;
-            foreach (var kv in wikiDrops)
-            {
-                if (string.Equals(kv.Key.ItemFolded, itf, StringComparison.Ordinal) &&
-                    string.Equals(NormalizeNpcDropKey(kv.Key.NpcFolded), nfNorm, StringComparison.Ordinal))
-                {
-                    return kv.Value;
-                }
-            }
-            // Fallback match by item only within this zone; return Unknown if ambiguous across Normal & Raid
-            DropInstanceType itemOnly = DropInstanceType.Unknown;
-            foreach (var kv in wikiDrops)
-            {
-                if (!string.Equals(kv.Key.ItemFolded, itf, StringComparison.Ordinal) || kv.Value == DropInstanceType.Unknown)
-                    continue;
-                if (itemOnly == DropInstanceType.Unknown)
-                    itemOnly = kv.Value;
-                else if (itemOnly != kv.Value)
-                    return DropInstanceType.Unknown;
-            }
-            if (itemOnly != DropInstanceType.Unknown)
+            if (dropIndex.ByNormNpcAndItem.TryGetValue((nfNorm, itf), out exact))
+                return exact;
+            if (dropIndex.ByItemOnly.TryGetValue(itf, out var itemOnly) && itemOnly != DropInstanceType.Unknown)
                 return itemOnly;
         }
 
         if (npc.Contains("(Raid)", StringComparison.OrdinalIgnoreCase) ||
-            npc.Contains("Raid ", StringComparison.OrdinalIgnoreCase))
+            npc.Contains("Raid ", StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrEmpty(rawWikiTitle) &&
+             (rawWikiTitle.Contains("(Raid)", StringComparison.OrdinalIgnoreCase) ||
+              rawWikiTitle.Contains("Raid ", StringComparison.OrdinalIgnoreCase))))
         {
             return DropInstanceType.Raid;
         }
@@ -409,6 +444,6 @@ public static partial class BisZoneParser
     private static string CleanText(string raw)
     {
         string noTags = HtmlTagRegex().Replace(raw, " ");
-        return Regex.Replace(WebUtility.HtmlDecode(noTags), @"\s+", " ").Trim();
+        return MultiSpaceRegex().Replace(WebUtility.HtmlDecode(noTags), " ").Trim();
     }
 }

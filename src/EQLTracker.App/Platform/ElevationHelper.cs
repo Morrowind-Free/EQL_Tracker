@@ -14,6 +14,7 @@ public static class ElevationHelper
         var psi = new ProcessStartInfo
         {
             FileName = exe,
+            WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory,
             UseShellExecute = true,
             Verb = "runas",
         };
@@ -24,12 +25,13 @@ public static class ElevationHelper
             if (string.IsNullOrWhiteSpace(entryDll) || !File.Exists(entryDll))
                 return false;
             psi.Arguments = $"\"{entryDll}\"";
+            psi.WorkingDirectory = Path.GetDirectoryName(entryDll) ?? psi.WorkingDirectory;
         }
 
         try
         {
-            using var _ = Process.Start(psi);
-            return true;
+            using var proc = Process.Start(psi);
+            return proc is not null;
         }
         catch
         {

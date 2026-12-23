@@ -200,11 +200,13 @@ public static partial class ZoneAliasRegistry
         return SlugNoiseRegex().Replace(s, " ").Trim();
     }
 
+    private static readonly string[] ZoneSuffixes = ["_eqlraidgroup", "_eqlraid", "_raidgroup", "_raid"];
+
     public static string StripZoneSuffixes(string? rawZoneFile)
     {
         if (string.IsNullOrWhiteSpace(rawZoneFile)) return string.Empty;
         string clean = rawZoneFile.Trim().ToLowerInvariant();
-        foreach (string suffix in (string[])["_eqlraidgroup", "_eqlraid", "_raidgroup", "_raid"])
+        foreach (string suffix in ZoneSuffixes)
         {
             if (clean.EndsWith(suffix, StringComparison.Ordinal))
             {

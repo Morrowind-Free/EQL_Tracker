@@ -14,7 +14,8 @@ public readonly record struct UiPresenceState(
     bool MainWindowExpanded,
     bool MiniMapVisible,
     bool MiniMapShowAllSpawns,
-    bool PauseWhenCollapsed = true);
+    bool PauseWhenCollapsed = true,
+    bool ChildToolVisible = false);
 
 public readonly record struct RefreshDecision(RefreshMode Mode, int DelayMs);
 
@@ -31,6 +32,9 @@ public static class RefreshScheduler
 
         if (presence.MiniMapVisible)
             return presence.MiniMapShowAllSpawns ? RefreshMode.Full : RefreshMode.TrackedOnly;
+
+        if (presence.ChildToolVisible)
+            return RefreshMode.TrackedOnly;
 
         if (!presence.PauseWhenCollapsed && presence.MainWindowVisible)
             return RefreshMode.TrackedOnly;

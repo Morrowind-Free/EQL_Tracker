@@ -98,7 +98,8 @@ public sealed class TrackerEngine : IDisposable
         IReadOnlyList<GameProcessInfo> Clients,
         int Pid,
         IntPtr Hwnd,
-        string GameDir);
+        string GameDir,
+        IReadOnlyList<SpawnRow>? AllCandidates = null);
 
     public event Action<TrackerUiSnapshot>? SnapshotUpdated;
     public event Action<IReadOnlyDictionary<string, IReadOnlyList<TrackRuleSetting>>>? ZonePresetsChanged;
@@ -385,6 +386,8 @@ public sealed class TrackerEngine : IDisposable
         }
     }
 
+    public void RequestRecompute() => EmitRecomputedFromLastState();
+
     public void Start()
     {
         lock (_sync)
@@ -518,6 +521,16 @@ public sealed class TrackerEngine : IDisposable
                 EmitNonConnected(TrackerConnectionState.WaitingForGame, clients, 0, IntPtr.Zero, string.Empty);
                 return 1000;
             }
+        }
+        else if (target.MainWindowHandle != IntPtr.Zero && target.MainWindowHandle != _process.MainWindowHandle)
+        {
+            _process.UpdateMainWindowHandle(target.MainWindowHandle);
+        }
+        else if (!Win32ProcessMemory.IsWindowValid(_process.MainWindowHandle))
+        {
+            IntPtr refreshedHwnd = Win32ProcessMemory.RefreshMainWindowHandle(_process.Pid, _process.MainWindowHandle);
+            if (refreshedHwnd != _process.MainWindowHandle)
+                _process.UpdateMainWindowHandle(refreshedHwnd);
         }
 
         var proc = _process;
@@ -655,7 +668,20 @@ public sealed class TrackerEngine : IDisposable
             return Timeout.Infinite;
 
         string gameDir = Path.GetDirectoryName(proc.ExePath) ?? string.Empty;
-        var snapshot = BuildConnectedSnapshot(world, offsets, clients, proc.Pid, proc.MainWindowHandle, gameDir, mode, updateChime: true, out bool shouldChime, out _);
+        var snapshot = BuildConnectedSnapshotCore(
+            world,
+            offsets,
+            clients,
+            proc.Pid,
+            proc.MainWindowHandle,
+            gameDir,
+            mode,
+            updateChime: true,
+            commitLiveFrame: true,
+            cachedCandidates: null,
+            out long seq,
+            out bool shouldChime,
+            out _);
 
         if (shouldChime && soundEnabled)
             ChimePlayer.Play();
@@ -668,11 +694,10 @@ public sealed class TrackerEngine : IDisposable
             idleTicks = _consecutiveIdleTicks;
         }
 
-        if (presence.MainWindowVisible || presence.MiniMapVisible)
-            RaiseSnapshotIfCurrent(snapshot, Interlocked.Increment(ref _snapshotSeq));
+        if (presence.MainWindowVisible || presence.MiniMapVisible || presence.ChildToolVisible)
+            RaiseSnapshotIfCurrent(snapshot, seq);
 
-        IntPtr fg = Win32ProcessMemory.GetForegroundWindowHandle();
-        bool isFg = (proc.MainWindowHandle != IntPtr.Zero && fg == proc.MainWindowHandle) ||
+        bool isFg = Win32ProcessMemory.IsForegroundPid(proc.Pid) ||
                     (isAppFgProvider?.Invoke() ?? false);
         return RefreshScheduler.ComputeNext(presence, hasTracked, soundEnabled, isFg, activeChange, idleTicks, settings.AdaptiveRefresh).DelayMs;
     }
@@ -824,6 +849,7 @@ public sealed class TrackerEngine : IDisposable
         TrackerUiSnapshot? nonConnected;
         IReadOnlyList<TrackEntry> entriesSnapshot;
         RefreshMode mode;
+        long seq = 0;
         lock (_sync)
         {
             if (_disposed) return;
@@ -831,27 +857,35 @@ public sealed class TrackerEngine : IDisposable
             nonConnected = _lastNonConnected;
             entriesSnapshot = _trackSet.Entries;
             mode = RefreshScheduler.ResolveMode(_presence, _trackSet.Count > 0, _settings.SoundEnabled);
+            if (cached is null && nonConnected is not null)
+            {
+                seq = Interlocked.Increment(ref _snapshotSeq);
+                nonConnected = nonConnected with { MissingTrackedEntries = entriesSnapshot };
+                _lastNonConnected = nonConnected;
+            }
         }
         if (cached is not null)
         {
-            if (mode == RefreshMode.Paused) return;
-            var snapshot = BuildConnectedSnapshot(
-                cached.World, cached.Offsets, cached.Clients, cached.Pid, cached.Hwnd, cached.GameDir,
-                mode, updateChime: false, out _, out _);
-            RaiseSnapshotIfCurrent(snapshot, Interlocked.Increment(ref _snapshotSeq));
+            var effectiveMode = mode == RefreshMode.Paused ? RefreshMode.TrackedOnly : mode;
+            var snapshot = BuildConnectedSnapshotCore(
+                cached.World,
+                cached.Offsets,
+                cached.Clients,
+                cached.Pid,
+                cached.Hwnd,
+                cached.GameDir,
+                effectiveMode,
+                updateChime: false,
+                commitLiveFrame: false,
+                cachedCandidates: cached.AllCandidates,
+                out seq,
+                out _,
+                out _);
+            RaiseSnapshotIfCurrent(snapshot, seq);
             return;
         }
         if (nonConnected is not null)
-        {
-            long seq = Interlocked.Increment(ref _snapshotSeq);
-            var updated = nonConnected with { MissingTrackedEntries = entriesSnapshot };
-            lock (_sync)
-            {
-                if (_disposed || _lastConnected is not null) return;
-                _lastNonConnected = updated;
-            }
-            RaiseSnapshotIfCurrent(updated, seq);
-        }
+            RaiseSnapshotIfCurrent(nonConnected, seq);
     }
 
     private void RaiseSnapshotIfCurrent(TrackerUiSnapshot snapshot, long seq)
@@ -875,6 +909,35 @@ public sealed class TrackerEngine : IDisposable
         RefreshMode mode,
         bool updateChime,
         out bool shouldChime,
+        out bool soundEnabled) =>
+        BuildConnectedSnapshotCore(
+            world,
+            offsets,
+            clients,
+            pid,
+            hwnd,
+            gameDir,
+            mode,
+            updateChime,
+            commitLiveFrame: true,
+            cachedCandidates: null,
+            out _,
+            out shouldChime,
+            out soundEnabled);
+
+    private TrackerUiSnapshot BuildConnectedSnapshotCore(
+        WorldFrame world,
+        MemoryOffsets offsets,
+        IReadOnlyList<GameProcessInfo> clients,
+        int pid,
+        IntPtr hwnd,
+        string gameDir,
+        RefreshMode mode,
+        bool updateChime,
+        bool commitLiveFrame,
+        IReadOnlyList<SpawnRow>? cachedCandidates,
+        out long seq,
+        out bool shouldChime,
         out bool soundEnabled)
     {
         IReadOnlyList<SpawnRow> rows;
@@ -882,6 +945,7 @@ public sealed class TrackerEngine : IDisposable
         IReadOnlyList<TrackEntry> missingEntries;
         IReadOnlySet<uint> trackedIds;
         IReadOnlyDictionary<string, IReadOnlyList<TrackRuleSetting>>? updatedPresets = null;
+        AppSettings settings;
         int totalLiving;
         bool isPartial = mode == RefreshMode.TrackedOnly;
         shouldChime = false;
@@ -890,33 +954,20 @@ public sealed class TrackerEngine : IDisposable
         var zoneIdentity = ZoneAliasRegistry.Resolve(world.ZoneFile, world.MapZoneFile, world.ZoneName, world.HeldName, world.InstanceId);
         lock (_sync)
         {
-            var settings = _settings;
+            settings = _settings;
             soundEnabled = settings.SoundEnabled;
-            _lastConnected = new ConnectedCache(world, offsets, clients, pid, hwnd, gameDir);
-            _lastNonConnected = null;
+            if (commitLiveFrame)
+            {
+                _lastConnected = new ConnectedCache(world, offsets, clients, pid, hwnd, gameDir);
+                _lastNonConnected = null;
 
-            string zoneKey = string.IsNullOrEmpty(zoneIdentity.PresetZoneKey)
-                ? NormalizeZoneKey(world.ZoneFile, world.ZoneName, world.MapZoneFile)
-                : zoneIdentity.PresetZoneKey;
-            ApplyZoneTransitionLocked(zoneKey, out updatedPresets);
+                string zoneKey = string.IsNullOrEmpty(zoneIdentity.PresetZoneKey)
+                    ? NormalizeZoneKey(world.ZoneFile, world.ZoneName, world.MapZoneFile)
+                    : zoneIdentity.PresetZoneKey;
+                ApplyZoneTransitionLocked(zoneKey, out updatedPresets);
+            }
 
             hits = FilterSortEngine.CollectHits(world, _trackSet, out var matchedEntryKeys);
-            var trackedSet = hits.Count > 0 ? new HashSet<uint>(hits.Count) : new HashSet<uint>();
-            foreach (var h in hits)
-                trackedSet.Add(h.SpawnId);
-
-            if (isPartial)
-            {
-                totalLiving = world.Actors.Count;
-                rows = [];
-            }
-            else
-            {
-                var allCandidates = FilterSortEngine.Candidates(world);
-                totalLiving = allCandidates.Count;
-                rows = FilterSortEngine.Apply(allCandidates, settings, _trackSet, trackedSet);
-            }
-            trackedIds = trackedSet;
 
             if (updateChime)
             {
@@ -945,6 +996,32 @@ public sealed class TrackerEngine : IDisposable
                 missingEntries = missingList;
             }
             activeEntries = _trackSet.Entries;
+            seq = Interlocked.Increment(ref _snapshotSeq);
+        }
+
+        var trackedSet = hits.Count > 0 ? new HashSet<uint>(hits.Count) : new HashSet<uint>();
+        foreach (var h in hits)
+            trackedSet.Add(h.SpawnId);
+        trackedIds = trackedSet;
+
+        if (isPartial)
+        {
+            totalLiving = world.Actors.Count;
+            rows = [];
+        }
+        else
+        {
+            var allCandidates = cachedCandidates ?? FilterSortEngine.Candidates(world);
+            if (cachedCandidates is null)
+            {
+                lock (_sync)
+                {
+                    if (ReferenceEquals(_lastConnected?.World, world) && _lastConnected.AllCandidates is null)
+                        _lastConnected = _lastConnected with { AllCandidates = allCandidates };
+                }
+            }
+            totalLiving = allCandidates.Count;
+            rows = FilterSortEngine.Apply(allCandidates, settings, trackedSet);
         }
 
         if (updatedPresets is not null && !_disposed)
@@ -1012,7 +1089,6 @@ public sealed class TrackerEngine : IDisposable
         _process = null;
         _offsets = null;
         _offsetsPersisted = false;
-        _relocationMonitor.Reset();
         _ticksSinceValidation = 0;
         _cachedClients = [];
         _lastClientEnumTickMs = 0;
@@ -1022,6 +1098,7 @@ public sealed class TrackerEngine : IDisposable
         _lastNearestHitX = 0;
         lock (_sync)
         {
+            _relocationMonitor.Reset();
             _consecutiveIdleTicks = 0;
             _lastConnected = null;
             _activeZoneKey = string.Empty;

@@ -54,6 +54,16 @@ public static partial class BisRankingEngine
 
         foreach (string line in item.StatLines)
         {
+            if (string.IsNullOrWhiteSpace(line) ||
+                line.StartsWith("Slot:", StringComparison.OrdinalIgnoreCase) ||
+                line.StartsWith("Class:", StringComparison.OrdinalIgnoreCase) ||
+                line.StartsWith("Race:", StringComparison.OrdinalIgnoreCase) ||
+                line.StartsWith("WT:", StringComparison.OrdinalIgnoreCase) ||
+                line.StartsWith("Size:", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             if (DmgRegex().Match(line) is { Success: true } dm && int.TryParse(dm.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int dv))
                 dmg = Math.Max(dmg, dv);
 
@@ -134,6 +144,7 @@ public static partial class BisRankingEngine
 
         // Classic Lv50 filters strictly to Classic era items; Kunark Lv55 evaluates Classic + Kunark together
         var pool = new List<BisItemInfo>(allItems.Count);
+        var evergreenPool = new List<bool>(allItems.Count);
         foreach (var raw in allItems)
         {
             var effectiveEra = raw.Era == ExpansionEra.Kunark || IsKunarkZone(raw.CanonicalZoneKey)
@@ -147,11 +158,32 @@ public static partial class BisRankingEngine
                 ? raw.PowerScore
                 : ScoreItem(raw with { Era = effectiveEra });
             pool.Add(raw with { Era = effectiveEra, PowerScore = score });
+
+            bool isEvergreen = raw.Category == BisCategory.Exaltation;
+            if (!isEvergreen)
+            {
+                foreach (string line in raw.StatLines)
+                {
+                    if (line.Contains("Focus Effect:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        isEvergreen = true;
+                        break;
+                    }
+                    if (HasteRegex().Match(line) is { Success: true } hm &&
+                        int.TryParse(hm.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int hv) &&
+                        hv >= 30)
+                    {
+                        isEvergreen = true;
+                        break;
+                    }
+                }
+            }
+            evergreenPool.Add(isEvergreen);
         }
 
         if (pool.Count == 0) return [];
 
-        // Group into (Category, Slot, ClassBucket) and rank descending by PowerScore
+        // Group into (Category, Slot, ClassBucket) and rank descending by distinct item's PowerScore
         var buckets = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < pool.Count; i++)
         {
@@ -172,35 +204,61 @@ public static partial class BisRankingEngine
 
         foreach (var indices in buckets.Values)
         {
-            indices.Sort((a, b) =>
+            var itemGroupsMap = new Dictionary<string, (double MaxScore, int MinRank, bool AnyEvergreen, int RepIndex, List<int> Rows)>(StringComparer.Ordinal);
+            foreach (int idx in indices)
             {
-                int cmp = pool[b].PowerScore.CompareTo(pool[a].PowerScore);
+                var it = pool[idx];
+                string itemKey = !string.IsNullOrEmpty(it.Slug) ? it.Slug : Tracking.NameMatcher.FoldName(it.ItemName);
+                int itemRank = it.Rank > 0 ? it.Rank : int.MaxValue;
+                bool ev = evergreenPool[idx];
+
+                if (!itemGroupsMap.TryGetValue(itemKey, out var grp))
+                {
+                    itemGroupsMap[itemKey] = (it.PowerScore, itemRank, ev, idx, [idx]);
+                }
+                else
+                {
+                    grp.Rows.Add(idx);
+                    double maxScore = grp.MaxScore;
+                    int repIdx = grp.RepIndex;
+                    if (it.PowerScore > maxScore)
+                    {
+                        maxScore = it.PowerScore;
+                        repIdx = idx;
+                    }
+                    int minRank = Math.Min(grp.MinRank, itemRank);
+                    itemGroupsMap[itemKey] = (maxScore, minRank, grp.AnyEvergreen || ev, repIdx, grp.Rows);
+                }
+            }
+
+            var groups = new List<(string Key, double MaxScore, int MinRank, bool AnyEvergreen, int RepIndex, List<int> Rows)>(itemGroupsMap.Count);
+            foreach (var kv in itemGroupsMap)
+                groups.Add((kv.Key, kv.Value.MaxScore, kv.Value.MinRank, kv.Value.AnyEvergreen, kv.Value.RepIndex, kv.Value.Rows));
+
+            groups.Sort(static (a, b) =>
+            {
+                int cmp = b.MaxScore.CompareTo(a.MaxScore);
                 if (cmp != 0) return cmp;
-                return pool[a].Rank.CompareTo(pool[b].Rank);
+                cmp = a.MinRank.CompareTo(b.MinRank);
+                if (cmp != 0) return cmp;
+                return string.CompareOrdinal(a.Key, b.Key);
             });
 
-            for (int r = 0; r < indices.Count; r++)
+            for (int r = 0; r < groups.Count; r++)
             {
-                int idx = indices[r];
+                var grp = groups[r];
                 int rank = r + 1;
-                globalRanks[idx] = rank;
-                var it = pool[idx];
-
-                bool isHighHaste = it.StatLines.Any(l =>
-                    HasteRegex().Match(l) is { Success: true } hm &&
-                    int.TryParse(hm.Groups[1].Value, out int hv) && hv >= 30);
-
-                bool isFocusOrExalt = it.Category == BisCategory.Exaltation ||
-                                      it.StatLines.Any(l => l.Contains("Focus Effect:", StringComparison.OrdinalIgnoreCase));
-
-                bool isEvergreen = isHighHaste || isFocusOrExalt;
-                // Mark as endgame BiS if top-N globally for its slot/bucket and meets era score bar (or evergreen haste/focus/exaltation)
-                // In Kunark55 mode, non-raid/low-score Classic filler is pruned unless globally competitive
+                var rep = pool[grp.RepIndex];
                 bool minScoreOk = era == BisEraMode.Kunark55
-                    ? (it.Era == ExpansionEra.Kunark ? it.PowerScore >= 40 : it.PowerScore >= 75)
-                    : it.PowerScore >= 35;
+                    ? (rep.Era == ExpansionEra.Kunark ? grp.MaxScore >= 40 : grp.MaxScore >= 75)
+                    : grp.MaxScore >= 35;
+                bool isBis = rank <= TopPerBucket && (minScoreOk || grp.AnyEvergreen);
 
-                endgameFlags[idx] = rank <= TopPerBucket && (minScoreOk || isEvergreen);
+                foreach (int idx in grp.Rows)
+                {
+                    globalRanks[idx] = rank;
+                    endgameFlags[idx] = isBis;
+                }
             }
         }
 

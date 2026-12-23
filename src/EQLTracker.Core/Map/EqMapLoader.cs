@@ -3,12 +3,12 @@ using System.Globalization;
 
 namespace EQLTracker.Core.Map;
 
-public sealed record EqMapLine(
+public readonly record struct EqMapLine(
     float X1, float Y1, float Z1,
     float X2, float Y2, float Z2,
     byte R, byte G, byte B);
 
-public sealed record EqMapLabel(
+public readonly record struct EqMapLabel(
     float X, float Y, float Z,
     byte R, byte G, byte B,
     int Size, string Text);
@@ -66,6 +66,33 @@ public sealed class EqMapLoader
         return packs;
     }
 
+    public bool TryGetCachedZone(string? gameDir, string packName, string zoneFile, string? fallbackZoneFile, out EqMapData data)
+    {
+        string chosenPack = NormalizePackName(packName);
+        string cleanPrimary = SanitizeZoneToken(zoneFile);
+        string cleanFallback = SanitizeZoneToken(fallbackZoneFile);
+        if (string.IsNullOrWhiteSpace(gameDir) || (cleanPrimary.Length == 0 && cleanFallback.Length == 0))
+        {
+            data = new EqMapData(cleanPrimary, chosenPack, [], [], -500, 500, -500, 500);
+            return true;
+        }
+
+        string normDir = NormalizeGameDirKey(gameDir);
+        string cacheKey = $"{normDir}|{chosenPack}|{cleanPrimary}|{cleanFallback}";
+        lock (_cacheLock)
+        {
+            if (_cache.TryGetValue(cacheKey, out var node))
+            {
+                _lru.Remove(node);
+                _lru.AddFirst(node);
+                data = node.Value.Data;
+                return true;
+            }
+        }
+        data = null!;
+        return false;
+    }
+
     public EqMapData LoadZone(string? gameDir, string packName, string zoneFile) =>
         LoadZone(gameDir, packName, zoneFile, null);
 
@@ -79,7 +106,8 @@ public sealed class EqMapLoader
         if (string.IsNullOrWhiteSpace(gameDir) || candidates.Count == 0)
             return new EqMapData(cleanPrimary, chosenPack, [], [], -500, 500, -500, 500);
 
-        string cacheKey = $"{gameDir}|{chosenPack}|{cleanPrimary}|{cleanFallback}";
+        string normDir = NormalizeGameDirKey(gameDir);
+        string cacheKey = $"{normDir}|{chosenPack}|{cleanPrimary}|{cleanFallback}";
         lock (_cacheLock)
         {
             if (_cache.TryGetValue(cacheKey, out var node))
@@ -90,12 +118,21 @@ public sealed class EqMapLoader
             }
         }
 
-        string mapsRoot = Path.GetFullPath(Path.Combine(gameDir, "maps"));
-        string packDir = string.Equals(chosenPack, "Default", StringComparison.OrdinalIgnoreCase)
-            ? mapsRoot
-            : Path.GetFullPath(Path.Combine(mapsRoot, chosenPack));
-        if (!IsPathUnderRoot(packDir, mapsRoot))
-            packDir = mapsRoot;
+        string mapsRoot;
+        string packDir;
+        try
+        {
+            mapsRoot = Path.GetFullPath(Path.Combine(normDir, "maps"));
+            packDir = string.Equals(chosenPack, "Default", StringComparison.OrdinalIgnoreCase)
+                ? mapsRoot
+                : Path.GetFullPath(Path.Combine(mapsRoot, chosenPack));
+            if (!IsPathUnderRoot(packDir, mapsRoot))
+                packDir = mapsRoot;
+        }
+        catch
+        {
+            return new EqMapData(cleanPrimary, chosenPack, [], [], -500, 500, -500, 500);
+        }
 
         string[] suffixes = ["", "_1", "_2", "_3"];
         string? resolvedZone = FindFirstMatchingZone(packDir, candidates, suffixes);
@@ -265,33 +302,88 @@ public sealed class EqMapLoader
     public static void ParseLine(string rawLine, List<EqMapLine> lines, List<EqMapLabel> labels)
     {
         if (string.IsNullOrWhiteSpace(rawLine)) return;
-        string line = rawLine.Trim();
+        ReadOnlySpan<char> line = rawLine.AsSpan().Trim();
         if (line.Length < 3) return;
 
         if (line[0] == 'L' && char.IsWhiteSpace(line[1]))
         {
-            string[] parts = line[2..].Split(',');
-            if (parts.Length < 9) return;
-            if (TryF(parts[0], out float x1) && TryF(parts[1], out float y1) && TryF(parts[2], out float z1) &&
-                TryF(parts[3], out float x2) && TryF(parts[4], out float y2) && TryF(parts[5], out float z2) &&
-                TryB(parts[6], out byte r) && TryB(parts[7], out byte g) && TryB(parts[8], out byte b))
+            ReadOnlySpan<char> rest = line[2..];
+            if (TryNextFloat(ref rest, out float x1) && TryNextFloat(ref rest, out float y1) && TryNextFloat(ref rest, out float z1) &&
+                TryNextFloat(ref rest, out float x2) && TryNextFloat(ref rest, out float y2) && TryNextFloat(ref rest, out float z2) &&
+                TryNextByte(ref rest, out byte r) && TryNextByte(ref rest, out byte g) && TryLastByte(rest, out byte b))
             {
                 lines.Add(new EqMapLine(x1, y1, z1, x2, y2, z2, r, g, b));
             }
         }
         else if (line[0] == 'P' && char.IsWhiteSpace(line[1]))
         {
-            string[] parts = line[2..].Split(',', 8);
-            if (parts.Length < 8) return;
-            if (TryF(parts[0], out float x) && TryF(parts[1], out float y) && TryF(parts[2], out float z) &&
-                TryB(parts[3], out byte r) && TryB(parts[4], out byte g) && TryB(parts[5], out byte b) &&
-                int.TryParse(parts[6].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int sz))
+            ReadOnlySpan<char> rest = line[2..];
+            if (TryNextFloat(ref rest, out float x) && TryNextFloat(ref rest, out float y) && TryNextFloat(ref rest, out float z) &&
+                TryNextByte(ref rest, out byte r) && TryNextByte(ref rest, out byte g) && TryNextByte(ref rest, out byte b) &&
+                TryNextInt(ref rest, out int sz))
             {
-                string text = parts[7].Trim().Replace('_', ' ');
-                if (text.Length > 0)
-                    labels.Add(new EqMapLabel(x, y, z, r, g, b, sz, text));
+                ReadOnlySpan<char> tail = rest.Trim();
+                if (!tail.IsEmpty)
+                {
+                    string text = tail.ToString().Replace('_', ' ');
+                    if (text.Length > 0)
+                        labels.Add(new EqMapLabel(x, y, z, r, g, b, sz, text));
+                }
             }
         }
+    }
+
+    private static string NormalizeGameDirKey(string gameDir) =>
+        Path.TrimEndingDirectorySeparator(gameDir.Trim());
+
+    private static bool TryNextToken(ref ReadOnlySpan<char> rest, out ReadOnlySpan<char> token)
+    {
+        int comma = rest.IndexOf(',');
+        if (comma < 0)
+        {
+            token = default;
+            return false;
+        }
+        token = rest[..comma];
+        rest = rest[(comma + 1)..];
+        return true;
+    }
+
+    private static bool TryNextFloat(ref ReadOnlySpan<char> rest, out float value)
+    {
+        if (!TryNextToken(ref rest, out var tok))
+        {
+            value = 0;
+            return false;
+        }
+        return float.TryParse(tok, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && float.IsFinite(value);
+    }
+
+    private static bool TryNextByte(ref ReadOnlySpan<char> rest, out byte value)
+    {
+        if (!TryNextToken(ref rest, out var tok))
+        {
+            value = 0;
+            return false;
+        }
+        return TryB(tok, out value);
+    }
+
+    private static bool TryLastByte(ReadOnlySpan<char> rest, out byte value)
+    {
+        int comma = rest.IndexOf(',');
+        var tok = comma >= 0 ? rest[..comma] : rest;
+        return TryB(tok, out value);
+    }
+
+    private static bool TryNextInt(ref ReadOnlySpan<char> rest, out int value)
+    {
+        if (!TryNextToken(ref rest, out var tok))
+        {
+            value = 0;
+            return false;
+        }
+        return int.TryParse(tok, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
     }
 
     public static string NormalizePackName(string? packName)
@@ -327,10 +419,7 @@ public sealed class EqMapLoader
         return false;
     }
 
-    private static bool TryF(string s, out float value) =>
-        float.TryParse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value) && float.IsFinite(value);
-
-    private static bool TryB(string s, out byte value)
+    private static bool TryB(ReadOnlySpan<char> s, out byte value)
     {
         if (int.TryParse(s.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n))
         {

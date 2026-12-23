@@ -171,6 +171,7 @@ public static class PeSignatureLocator
             int pos = text.AsSpan(idx).IndexOf(sig);
             if (pos < 0) break;
             int at = idx + pos;
+            if (at + 12 > text.Length) break;
             int val = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(at + 8, 4));
             if (ValidOffset(val) is int ok) return ok;
             idx = at + 1;
@@ -189,6 +190,7 @@ public static class PeSignatureLocator
             int pos = text.AsSpan(idx).IndexOf(sig);
             if (pos < 0) break;
             int at = idx + pos;
+            if (at + 17 > text.Length) break;
             if (text.AsSpan(at + 13, 4).SequenceEqual(tail))
             {
                 int zoneDword = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(at + 9, 4));
@@ -202,20 +204,23 @@ public static class PeSignatureLocator
     private static int? LocateSpawnPet(byte[] text, int textVa, int offPlayer)
     {
         // mov rax, [OffPlayer] (48 8B 05 disp32) followed by cmp dword ptr [rax + petOff], -1 (83 B8 disp32 FF)
+        ReadOnlySpan<byte> movRaxRip = [0x48, 0x8B, 0x05];
         var counts = new Dictionary<int, int>();
-        for (int i = 0; i <= text.Length - 14; i++)
+        int idx = 0;
+        while (idx <= text.Length - 14)
         {
-            if (text[i] == 0x48 && text[i + 1] == 0x8B && text[i + 2] == 0x05)
+            int pos = text.AsSpan(idx, text.Length - idx - 11).IndexOf(movRaxRip);
+            if (pos < 0) break;
+            int i = idx + pos;
+            int disp = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(i + 3, 4));
+            if ((long)textVa + i + 7L + disp == offPlayer &&
+                text[i + 7] == 0x83 && text[i + 8] == 0xB8 && text[i + 13] == 0xFF)
             {
-                int disp = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(i + 3, 4));
-                if ((long)textVa + i + 7L + disp == offPlayer &&
-                    text[i + 7] == 0x83 && text[i + 8] == 0xB8 && text[i + 13] == 0xFF)
-                {
-                    int petOff = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(i + 9, 4));
-                    if (ValidOffset(petOff) is int ok)
-                        counts[ok] = counts.GetValueOrDefault(ok) + 1;
-                }
+                int petOff = BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(i + 9, 4));
+                if (ValidOffset(petOff) is int ok)
+                    counts[ok] = counts.GetValueOrDefault(ok) + 1;
             }
+            idx = i + 1;
         }
 
         if (counts.Count == 0) return null;

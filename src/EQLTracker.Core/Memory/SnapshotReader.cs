@@ -123,11 +123,15 @@ public static class SnapshotReader
             while (queue.Count > 0)
             {
                 ulong addr = queue.Dequeue();
-                if (addr == 0 || !MemoryOffsets.IsValidUserPointer(addr) || seen.Contains(addr))
+                if (addr == 0 || !MemoryOffsets.IsValidUserPointer(addr))
                     continue;
                 if (seen.Count >= MemoryOffsets.MaxSpawnWalk)
+                {
+                    if (seen.Contains(addr)) continue;
                     break;
-                seen.Add(addr);
+                }
+                if (!seen.Add(addr))
+                    continue;
 
                 totalVisited++;
                 if (!mem.TryRead(addr, spawnSpan))
@@ -205,14 +209,12 @@ public static class SnapshotReader
                     }
                     else if (marker != 2)
                     {
-                        string internalName = ReadCString(spawnSpan.Slice(MemoryOffsets.SpawnInternal, MemoryOffsets.InternalNameLimit));
-                        string displayName = ReadCString(spawnSpan.Slice(MemoryOffsets.SpawnDisplay, MemoryOffsets.DisplayNameLimit));
-                        if ((!string.IsNullOrEmpty(internalName) && !IsPrintableAscii(internalName)) ||
-                            (!string.IsNullOrEmpty(displayName) && !IsPrintableAscii(displayName)))
+                        if (!TryReadPrintableCString(spawnSpan.Slice(MemoryOffsets.SpawnInternal, MemoryOffsets.InternalNameLimit), out string internalName) ||
+                            !TryReadPrintableCString(spawnSpan.Slice(MemoryOffsets.SpawnDisplay, MemoryOffsets.DisplayNameLimit), out string displayName))
                         {
                             corruptActorNodes++;
                         }
-                        else if (!IsCorpse(marker, internalName))
+                        else if (!IsCorpse(marker, internalName.AsSpan()))
                         {
                             uint spawnId = BinaryPrimitives.ReadUInt32LittleEndian(spawnSpan.Slice(MemoryOffsets.SpawnId, 4));
                             int? hp = hasHpOffset ? BinaryPrimitives.ReadInt32LittleEndian(spawnSpan.Slice(offsets.SpawnHp!.Value, 4)) : null;
@@ -282,13 +284,14 @@ public static class SnapshotReader
     private static bool InBounds(int? offset, int width, int bufferLen) =>
         offset is int v && v >= 0 && v <= bufferLen - width;
 
-    private static bool IsCorpse(byte marker, string internalName)
+    private static bool IsCorpse(byte marker, ReadOnlySpan<char> internalName)
     {
         if (marker == 2) return true;
-        if (string.IsNullOrEmpty(internalName)) return false;
-        string trimmed = internalName.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
-        return trimmed.EndsWith("'s_corpse", StringComparison.OrdinalIgnoreCase) ||
-               trimmed.EndsWith("_corpse", StringComparison.OrdinalIgnoreCase);
+        if (internalName.IsEmpty) return false;
+        int end = internalName.Length;
+        while (end > 0 && (uint)(internalName[end - 1] - '0') <= 9)
+            end--;
+        return internalName[..end].EndsWith("_corpse", StringComparison.OrdinalIgnoreCase);
     }
 
     private static SpawnKind? ClassifySpawn(
@@ -366,13 +369,25 @@ public static class SnapshotReader
         return true;
     }
 
-    private static bool IsPrintableAscii(string text)
+    private static bool TryReadPrintableCString(ReadOnlySpan<byte> span, out string value)
     {
-        foreach (char c in text)
+        int nul = span.IndexOf((byte)0);
+        if (nul >= 0) span = span[..nul];
+        if (span.IsEmpty)
         {
-            if (c < 0x20 || c > 0x7E)
-                return false;
+            value = string.Empty;
+            return true;
         }
+        for (int i = 0; i < span.Length; i++)
+        {
+            byte b = span[i];
+            if (b < 0x20 || b > 0x7E)
+            {
+                value = string.Empty;
+                return false;
+            }
+        }
+        value = Encoding.ASCII.GetString(span);
         return true;
     }
 
@@ -384,8 +399,11 @@ public static class SnapshotReader
 
         // Fallback when string sits near an unmapped page boundary
         int pageRemaining = (int)(0x1000UL - (address & 0xFFFUL));
+        if (pageRemaining >= maxLen)
+            return string.Empty;
+
         int readLen = Math.Min(maxLen, pageRemaining);
-        if (readLen > 0 && readLen < maxLen && mem.TryRead(address, buf[..readLen]))
+        if (readLen > 0 && mem.TryRead(address, buf[..readLen]))
             return ReadCString(buf[..readLen]);
 
         for (int len = Math.Min(readLen, 32); len >= 4; len /= 2)

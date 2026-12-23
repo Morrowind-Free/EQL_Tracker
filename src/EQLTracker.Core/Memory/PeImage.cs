@@ -86,7 +86,9 @@ public sealed class PeImage
             if (va < 0 || vsize < 0 || roff < 0 || rsize < 0 || roff > blob.Length)
                 throw new InvalidDataException($"Invalid section bounds for {name}.");
 
-            int copyLen = Math.Min(rsize, blob.Length - roff);
+            bool keepData = string.Equals(name, ".text", StringComparison.Ordinal) ||
+                            string.Equals(name, ".rdata", StringComparison.Ordinal);
+            int copyLen = keepData ? Math.Min(rsize, blob.Length - roff) : 0;
             byte[] secBytes = copyLen > 0 ? blob.AsSpan(roff, copyLen).ToArray() : [];
             sections[name] = new Section(name, va, vsize, roff, rsize, secBytes);
         }
@@ -112,8 +114,21 @@ public sealed class PeImage
         Encoding.ASCII.GetBytes(exactText, needle);
         needle[^1] = 0;
 
-        int idx = r.Data.AsSpan().IndexOf(needle);
-        return idx >= 0 ? r.VirtualAddress + idx : null;
+        var span = r.Data.AsSpan();
+        int firstNonExact = -1;
+        int offset = 0;
+        while (offset <= span.Length - needle.Length)
+        {
+            int pos = span[offset..].IndexOf(needle);
+            if (pos < 0) break;
+            int idx = offset + pos;
+            if (idx == 0 || span[idx - 1] == 0)
+                return r.VirtualAddress + idx;
+            if (firstNonExact < 0)
+                firstNonExact = idx;
+            offset = idx + 1;
+        }
+        return firstNonExact >= 0 ? r.VirtualAddress + firstNonExact : null;
     }
 
     public List<int> FindRipLeaXrefs(int targetRva)

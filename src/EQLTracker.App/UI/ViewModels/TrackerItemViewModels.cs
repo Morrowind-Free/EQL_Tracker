@@ -78,6 +78,9 @@ public sealed class SpawnItemVm : ObservableItem
     public Brush NoteBrush { get => _noteBrush; private set => SetField(ref _noteBrush, value); }
     public FontWeight NameWeight { get => _nameWeight; private set => SetField(ref _nameWeight, value); }
 
+    internal static int SafeRoundInt(double value) =>
+        double.IsFinite(value) ? (int)Math.Clamp(Math.Round(value), int.MinValue + 1, int.MaxValue - 1) : 0;
+
     public void UpdateFromRow(
         SpawnRow row,
         bool isTracked,
@@ -111,7 +114,7 @@ public sealed class SpawnItemVm : ObservableItem
             DirectionText = $"{row.Direction.ArrowGlyph} {Strings.DirectionPhrase(row.Direction, lang)}";
         }
 
-        int distInt = (int)Math.Round(row.Distance);
+        int distInt = SafeRoundInt(row.Distance);
         if (init || distInt != _lastDistInt)
         {
             _lastDistInt = distInt;
@@ -126,9 +129,9 @@ public sealed class SpawnItemVm : ObservableItem
             DisplayLabel = label;
         }
 
-        int yI = (int)Math.Round(row.Y);
-        int xI = (int)Math.Round(row.X);
-        int zI = (int)Math.Round(row.Z);
+        int yI = SafeRoundInt(row.Y);
+        int xI = SafeRoundInt(row.X);
+        int zI = SafeRoundInt(row.Z);
         if (init || yI != _lastYInt || xI != _lastXInt || zI != _lastZInt)
         {
             _lastYInt = yI;
@@ -192,12 +195,59 @@ public sealed class TrackedHitVm : ObservableItem
     private string _lastRawLabel = string.Empty;
     private string _lastLang = string.Empty;
 
+    private TrackedHit? _hit;
+    private LiveSpawnContext? _liveContextCache;
+    private uint _liveContextSpawnId;
+    private double _liveContextDist;
+    private string _liveContextDir = string.Empty;
+    private int _liveContextLevel = int.MinValue;
+    private float _liveContextY;
+    private float _liveContextX;
+    private float _liveContextZ;
+
     public uint SpawnId { get; }
 
     public TrackedHitVm(uint spawnId) => SpawnId = spawnId;
 
     public IReadOnlyList<TrackAnnotation>? ActiveAnnotations { get; private set; }
-    public LiveSpawnContext? LiveContext { get; private set; }
+    public LiveSpawnContext? LiveContext
+    {
+        get
+        {
+            var h = _hit;
+            if (h is null) return null;
+            if (_liveContextCache is null ||
+                _liveContextSpawnId != h.SpawnId ||
+                _liveContextLevel != h.Level ||
+                _liveContextY != h.Y ||
+                _liveContextX != h.X ||
+                _liveContextZ != h.Z ||
+                !string.Equals(_liveContextDir, _directionText, StringComparison.Ordinal) ||
+                Math.Abs(_liveContextDist - h.Distance) >= 0.5)
+            {
+                _liveContextSpawnId = h.SpawnId;
+                _liveContextLevel = h.Level;
+                _liveContextY = h.Y;
+                _liveContextX = h.X;
+                _liveContextZ = h.Z;
+                _liveContextDist = h.Distance;
+                _liveContextDir = _directionText;
+                _liveContextCache = new LiveSpawnContext(
+                    h.DisplayName,
+                    h.InternalName,
+                    h.Kind,
+                    h.SpawnId,
+                    h.Level,
+                    null,
+                    h.Y,
+                    h.X,
+                    h.Z,
+                    h.Distance,
+                    _directionText);
+            }
+            return _liveContextCache;
+        }
+    }
     public string UntrackKey { get => _untrackKey; private set => SetField(ref _untrackKey, value); }
     public string DirectionText { get => _directionText; private set => SetField(ref _directionText, value); }
     public string DistanceText { get => _distanceText; private set => SetField(ref _distanceText, value); }
@@ -220,6 +270,7 @@ public sealed class TrackedHitVm : ObservableItem
         string? wikiTitle = null)
     {
         bool init = !_hasInitialized;
+        _hit = hit;
         ActiveAnnotations = hit.Annotations;
         UntrackKey = string.IsNullOrEmpty(hit.MatchedEntryKey) ? hit.MatchedLabel : hit.MatchedEntryKey;
 
@@ -231,7 +282,7 @@ public sealed class TrackedHitVm : ObservableItem
             DirectionText = $"{hit.Direction.ArrowGlyph} {Strings.DirectionPhrase(hit.Direction, lang)}";
         }
 
-        int distInt = (int)Math.Round(hit.Distance);
+        int distInt = SpawnItemVm.SafeRoundInt(hit.Distance);
         if (init || distInt != _lastDistInt)
         {
             _lastDistInt = distInt;
@@ -239,31 +290,10 @@ public sealed class TrackedHitVm : ObservableItem
         }
 
         string rawName = hit.Label(nameMode);
-        string dirPhrase = $"{hit.Direction.ArrowGlyph} {Strings.DirectionPhrase(hit.Direction, lang)}";
-        int yc = (int)Math.Round(hit.Y * 100.0);
-        int xc = (int)Math.Round(hit.X * 100.0);
-        int zc = (int)Math.Round(hit.Z * 100.0);
+        int yc = SpawnItemVm.SafeRoundInt(hit.Y * 100.0);
+        int xc = SpawnItemVm.SafeRoundInt(hit.X * 100.0);
+        int zc = SpawnItemVm.SafeRoundInt(hit.Z * 100.0);
         bool locChanged = init || yc != _lastYCentis || xc != _lastXCentis || zc != _lastZCentis;
-        if (init || locChanged || hit.Level != _lastLevel ||
-            !string.Equals(rawName, _lastRawLabel, StringComparison.Ordinal) ||
-            LiveContext is null ||
-            LiveContext.SpawnId != hit.SpawnId ||
-            !string.Equals(LiveContext.DirectionText, dirPhrase, StringComparison.Ordinal) ||
-            Math.Abs(LiveContext.Distance - hit.Distance) >= 0.5)
-        {
-            LiveContext = new LiveSpawnContext(
-                hit.DisplayName,
-                hit.InternalName,
-                hit.Kind,
-                hit.SpawnId,
-                hit.Level,
-                null,
-                hit.Y,
-                hit.X,
-                hit.Z,
-                hit.Distance,
-                dirPhrase);
-        }
         if (init || hit.Level != _lastLevel || !string.Equals(rawName, _lastRawLabel, StringComparison.Ordinal))
         {
             _lastLevel = hit.Level;
@@ -352,19 +382,65 @@ public static class CollectionReconciler
         Func<TKey, TVm> createVm,
         Action<TVm, TSpec> updateVm) where TKey : notnull
     {
-        var incomingKeys = new HashSet<TKey>(incoming.Count);
-        foreach (var spec in incoming)
-            incomingKeys.Add(specKey(spec));
-
-        for (int i = target.Count - 1; i >= 0; i--)
+        if (incoming.Count == 0)
         {
-            if (!incomingKeys.Contains(vmKey(target[i])))
-                target.RemoveAt(i);
+            if (target.Count > 0)
+                target.Clear();
+            return;
+        }
+
+        var cmp = EqualityComparer<TKey>.Default;
+
+        // Zero-allocation fast path when item count and order are completely unchanged
+        if (target.Count == incoming.Count)
+        {
+            bool sameOrder = true;
+            for (int i = 0; i < incoming.Count; i++)
+            {
+                if (!cmp.Equals(vmKey(target[i]), specKey(incoming[i])))
+                {
+                    sameOrder = false;
+                    break;
+                }
+            }
+            if (sameOrder)
+            {
+                for (int i = 0; i < incoming.Count; i++)
+                    updateVm(target[i], incoming[i]);
+                return;
+            }
+        }
+
+        var incomingKeys = new HashSet<TKey>(incoming.Count);
+        for (int i = 0; i < incoming.Count; i++)
+            incomingKeys.Add(specKey(incoming[i]));
+
+        int retained = 0;
+        for (int i = 0; i < target.Count; i++)
+        {
+            if (incomingKeys.Contains(vmKey(target[i])))
+                retained++;
+        }
+
+        if (retained == 0 && target.Count > 0)
+        {
+            target.Clear();
+        }
+        else if (retained < target.Count)
+        {
+            for (int i = target.Count - 1; i >= 0; i--)
+            {
+                if (!incomingKeys.Contains(vmKey(target[i])))
+                    target.RemoveAt(i);
+            }
         }
 
         var existingByKey = new Dictionary<TKey, TVm>(target.Count);
-        foreach (var vm in target)
+        for (int i = 0; i < target.Count; i++)
+        {
+            var vm = target[i];
             existingByKey[vmKey(vm)] = vm;
+        }
 
         var processed = new HashSet<TKey>(incoming.Count);
         int dst = 0;
@@ -378,12 +454,12 @@ public static class CollectionReconciler
             if (existingByKey.TryGetValue(key, out var vm))
             {
                 updateVm(vm, spec);
-                if (dst >= target.Count || !EqualityComparer<TKey>.Default.Equals(vmKey(target[dst]), key))
+                if (dst >= target.Count || !cmp.Equals(vmKey(target[dst]), key))
                 {
                     int currentIdx = -1;
                     for (int j = dst + 1; j < target.Count; j++)
                     {
-                        if (EqualityComparer<TKey>.Default.Equals(vmKey(target[j]), key))
+                        if (cmp.Equals(vmKey(target[j]), key))
                         {
                             currentIdx = j;
                             break;

@@ -133,7 +133,7 @@ public static class RuntimeFallbackLocator
         byte[] chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
         try
         {
-            for (int off = 0; off + 0x100 <= dataSize; off += chunkSize - 0x100)
+            for (int off = 0; off + 0xC1 <= dataSize; off += chunkSize - pageSize)
             {
                 if (ct.IsCancellationRequested) return null;
                 int len = Math.Min(chunkSize, dataSize - off);

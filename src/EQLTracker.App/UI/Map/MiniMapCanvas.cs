@@ -12,6 +12,7 @@ public sealed class MiniMapCanvas : FrameworkElement
 {
     private static readonly Typeface LabelFace = new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
     private static readonly Typeface BoldFace = new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    private static readonly StreamGeometry UnitArrowGeo = CreateUnitArrowGeometry();
 
     private readonly VisualCollection _visuals;
     private readonly DrawingVisual _mapLayer = new();
@@ -83,8 +84,10 @@ public sealed class MiniMapCanvas : FrameworkElement
     private bool _renderedShowAllSpawns;
     private string _renderedLabelMode = string.Empty;
     private double _renderedLabelFontSize = double.NaN;
-    private (uint Id, int YQ, int XQ, int DistInt)[] _renderedHitFingerprint = [];
-    private (uint Id, int YQ, int XQ)[] _renderedSpawnFingerprint = [];
+    private readonly List<MiniMapHitMarker> _markersScratch = [];
+    private readonly Dictionary<string, FormattedText> _framePillTexts = new(StringComparer.Ordinal);
+    private (uint Id, int YQ, int XQ, int DistInt, bool IsAnnotated)[] _renderedHitFingerprint = [];
+    private (uint Id, int YQ, int XQ, SpawnKind Kind)[] _renderedSpawnFingerprint = [];
 
     public event Action<double>? ZoomChanged;
     public event Action? AutoCenterDisabled;
@@ -112,6 +115,15 @@ public sealed class MiniMapCanvas : FrameworkElement
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
     {
         base.OnRenderSizeChanged(sizeInfo);
+        _mapDirty = true;
+        _overlayDirty = true;
+        RedrawDirtyLayers();
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        _labelsDirty = true;
         _mapDirty = true;
         _overlayDirty = true;
         RedrawDirtyLayers();
@@ -384,11 +396,15 @@ public sealed class MiniMapCanvas : FrameworkElement
     {
         uint? bestId = null;
         double bestDistSq = 11.0 * 11.0;
+        double s = BaseScale * _zoom;
+        double halfW = ActualWidth * 0.5;
+        double halfH = ActualHeight * 0.5;
 
         foreach (var hit in _hits)
         {
-            Point hp = MapToScreen(-hit.X, -hit.Y);
-            double dSq = (hp.X - pt.X) * (hp.X - pt.X) + (hp.Y - pt.Y) * (hp.Y - pt.Y);
+            double sx = halfW + (-hit.X - _centerMapX) * s;
+            double sy = halfH + (-hit.Y - _centerMapY) * s;
+            double dSq = (sx - pt.X) * (sx - pt.X) + (sy - pt.Y) * (sy - pt.Y);
             if (dSq < bestDistSq)
             {
                 bestDistSq = dSq;
@@ -400,8 +416,9 @@ public sealed class MiniMapCanvas : FrameworkElement
         {
             foreach (var row in _rows)
             {
-                Point rp = MapToScreen(-row.X, -row.Y);
-                double dSq = (rp.X - pt.X) * (rp.X - pt.X) + (rp.Y - pt.Y) * (rp.Y - pt.Y);
+                double sx = halfW + (-row.X - _centerMapX) * s;
+                double sy = halfH + (-row.Y - _centerMapY) * s;
+                double dSq = (sx - pt.X) * (sx - pt.X) + (sy - pt.Y) * (sy - pt.Y);
                 if (dSq < bestDistSq)
                 {
                     bestDistSq = dSq;
@@ -416,6 +433,10 @@ public sealed class MiniMapCanvas : FrameworkElement
             _hoverPoint = bestId is not null ? pt : null;
             _overlayDirty = true;
             RedrawDirtyLayers();
+        }
+        else if (bestId is not null)
+        {
+            _hoverPoint = pt;
         }
     }
 
@@ -523,13 +544,15 @@ public sealed class MiniMapCanvas : FrameworkElement
     {
         using var dc = _mapLayer.RenderOpen();
         double s = BaseScale * _zoom;
+        double halfW = ActualWidth * 0.5;
+        double halfH = ActualHeight * 0.5;
 
         if (_lineBuckets.Count > 0)
         {
             if (_scaledPens.Count != _lineBuckets.Count || Math.Abs(s - _cachedPenScale) > 1e-4)
             {
                 _scaledPens.Clear();
-                double strokeW = Math.Max(0.25, 1.15 / Math.Max(0.005, s));
+                double strokeW = Math.Max(1e-4, 1.15 / Math.Max(0.005, s));
                 foreach (var (brush, _) in _lineBuckets)
                 {
                     var pen = new Pen(brush, strokeW);
@@ -541,8 +564,9 @@ public sealed class MiniMapCanvas : FrameworkElement
 
             var matrix = new MatrixTransform(
                 s, 0, 0, s,
-                ActualWidth * 0.5 - _centerMapX * s,
-                ActualHeight * 0.5 - _centerMapY * s);
+                halfW - _centerMapX * s,
+                halfH - _centerMapY * s);
+            matrix.Freeze();
             dc.PushTransform(matrix);
             for (int i = 0; i < _lineBuckets.Count; i++)
                 dc.DrawGeometry(null, _scaledPens[i], _lineBuckets[i].Geo);
@@ -565,10 +589,11 @@ public sealed class MiniMapCanvas : FrameworkElement
 
             foreach (var (lx, ly, ft) in _cachedMapLabels)
             {
-                Point pt = MapToScreen(lx, ly);
-                if (pt.X < -40 || pt.X > ActualWidth + 40 || pt.Y < -20 || pt.Y > ActualHeight + 20)
+                double sx = halfW + (lx - _centerMapX) * s;
+                double sy = halfH + (ly - _centerMapY) * s;
+                if (sx < -40 || sx > ActualWidth + 40 || sy < -20 || sy > ActualHeight + 20)
                     continue;
-                dc.DrawText(ft, new Point(pt.X + 3, pt.Y - 6));
+                dc.DrawText(ft, new Point(sx + 3, sy - 6));
             }
         }
     }
@@ -576,12 +601,21 @@ public sealed class MiniMapCanvas : FrameworkElement
     private void RedrawOverlayLayer(double dpi)
     {
         using var dc = _overlayLayer.RenderOpen();
+        double s = BaseScale * _zoom;
+        double halfW = ActualWidth * 0.5;
+        double halfH = ActualHeight * 0.5;
+        bool validCenter = double.IsFinite(_centerMapX) && double.IsFinite(_centerMapY);
+
+        Point FastMapToScreen(double mapX, double mapY) =>
+            validCenter && double.IsFinite(mapX) && double.IsFinite(mapY)
+                ? new Point(halfW + (mapX - _centerMapX) * s, halfH + (mapY - _centerMapY) * s)
+                : new Point(halfW, halfH);
 
         if (_showAllSpawns && _rows.Count > 0)
         {
             foreach (var row in _rows)
             {
-                Point pt = MapToScreen(-row.X, -row.Y);
+                Point pt = FastMapToScreen(-row.X, -row.Y);
                 if (pt.X < -8 || pt.X > ActualWidth + 8 || pt.Y < -8 || pt.Y > ActualHeight + 8)
                     continue;
                 var b = row.Kind switch
@@ -597,28 +631,18 @@ public sealed class MiniMapCanvas : FrameworkElement
         Point playerPt = default;
         if (_hasPlayer)
         {
-            playerPt = MapToScreen(-_playerX, -_playerY);
+            playerPt = FastMapToScreen(-_playerX, -_playerY);
             var (dx, dy) = HeadingToScreenVector(_playerHeading);
-            var tip = new Point(playerPt.X + dx * 10, playerPt.Y + dy * 10);
-            var leftWing = new Point(playerPt.X - dy * 5 - dx * 4, playerPt.Y + dx * 5 - dy * 4);
-            var rightWing = new Point(playerPt.X + dy * 5 - dx * 4, playerPt.Y - dx * 5 - dy * 4);
-
-            var arrowGeo = new StreamGeometry();
-            using (var ctx = arrowGeo.Open())
-            {
-                ctx.BeginFigure(tip, true, true);
-                ctx.LineTo(leftWing, true, false);
-                ctx.LineTo(playerPt, true, false);
-                ctx.LineTo(rightWing, true, false);
-            }
-            arrowGeo.Freeze();
-
-            dc.DrawGeometry(_goodBrush, _playerPen, arrowGeo);
+            var arrowXform = new MatrixTransform(new Matrix(-dy, dx, -dx, -dy, playerPt.X, playerPt.Y));
+            arrowXform.Freeze();
+            dc.PushTransform(arrowXform);
+            dc.DrawGeometry(_goodBrush, _playerPen, UnitArrowGeo);
+            dc.Pop();
         }
 
         if (_hits.Count > 0)
         {
-            if (Math.Abs(dpi - _cachedHitLabelDpi) > 1e-3 || _pillTextCache.Count > 256)
+            if (Math.Abs(dpi - _cachedHitLabelDpi) > 1e-3 || _pillTextCache.Count > 512)
             {
                 _pillTextCache.Clear();
                 _cachedHitLabelDpi = dpi;
@@ -628,20 +652,23 @@ public sealed class MiniMapCanvas : FrameworkElement
                 ? Math.Max(8.5, _labelFontSize - 1.5)
                 : _labelFontSize;
 
-            var markers = new List<MiniMapHitMarker>(_hits.Count);
+            _markersScratch.Clear();
+            if (_markersScratch.Capacity < _hits.Count)
+                _markersScratch.Capacity = _hits.Count;
+
             for (int i = 0; i < _hits.Count; i++)
             {
                 var hit = _hits[i];
-                Point pt = MapToScreen(-hit.X, -hit.Y);
+                Point pt = FastMapToScreen(-hit.X, -hit.Y);
                 if (i == 0 && _hasPlayer)
                     dc.DrawLine(_leaderPen, playerPt, pt);
 
-                bool isAnnotated = hit.Annotations is { Count: > 0 } anns && anns.Any(a => a.Kind != TrackAnnotationKind.Manual);
+                bool isAnnotated = IsHitAnnotated(hit);
                 dc.DrawEllipse(_haloBrush, _ringPen, pt, i == 0 ? 8 : (isAnnotated ? 7 : 5.5), i == 0 ? 8 : (isAnnotated ? 7 : 5.5));
                 dc.DrawEllipse(i == 0 ? _accentBrush : _dangerBrush, null, pt, i == 0 ? 4.0 : 3.5, i == 0 ? 4.0 : 3.5);
 
                 string name = hit.Label(_nameMode);
-                markers.Add(new MiniMapHitMarker(
+                _markersScratch.Add(new MiniMapHitMarker(
                     hit.SpawnId,
                     pt.X,
                     pt.Y,
@@ -654,8 +681,9 @@ public sealed class MiniMapCanvas : FrameworkElement
                     0));
             }
 
+            _framePillTexts.Clear();
             var layout = MiniMapLabelLayout.Compute(
-                markers,
+                _markersScratch,
                 ActualWidth,
                 ActualHeight,
                 _labelMode,
@@ -663,12 +691,15 @@ public sealed class MiniMapCanvas : FrameworkElement
                 {
                     string pillText = count > 1 ? $"{label} ×{count} · {dist:F0}" : $"{label} · {dist:F0}";
                     var ft = GetOrCreatePillText(pillText, effectiveFont, dpi);
+                    _framePillTexts[pillText] = ft;
                     return (pillText, ft.Width, ft.Height);
                 });
 
             foreach (var placed in layout.PlacedLabels)
             {
-                var ft = GetOrCreatePillText(placed.PillText, effectiveFont, dpi);
+                var ft = _framePillTexts.TryGetValue(placed.PillText, out var cachedFt)
+                    ? cachedFt
+                    : GetOrCreatePillText(placed.PillText, effectiveFont, dpi);
                 var r = new Rect(placed.PillRect.X, placed.PillRect.Y, placed.PillRect.Width, placed.PillRect.Height);
                 dc.DrawRoundedRectangle(_pillBgBrush, _ringPen, r, 3, 3);
                 dc.DrawText(ft, new Point(r.X + 4, r.Y + 1));
@@ -704,20 +735,33 @@ public sealed class MiniMapCanvas : FrameworkElement
             anchor = MapToScreen(-hit.X, -hit.Y);
             string lv = hit.Level > 0 ? $"Lv{hit.Level} " : string.Empty;
             title = $"{lv}{hit.Label(_nameMode)} · {hit.Distance:F0}";
-            if (hit.Annotations is { Count: > 0 })
-            {
-                var dummyEntry = new TrackEntry(hit.MatchedLabel, hit.MatchedMode, hit.Annotations);
-                string note = dummyEntry.FormatNoteSummary(2);
-                if (!string.IsNullOrEmpty(note)) sub = note;
-            }
+            string note = TrackEntry.FormatNoteSummary(hit.Annotations, 2);
+            if (!string.IsNullOrEmpty(note)) sub = note;
         }
         else
         {
             var row = _rows.FirstOrDefault(r => r.SpawnId == hoveredId);
-            if (row is null) return;
+            if (row is null)
+            {
+                _hoveredSpawnId = null;
+                _hoverPoint = null;
+                return;
+            }
             anchor = MapToScreen(-row.X, -row.Y);
             string lv = row.Level > 0 ? $"Lv{row.Level} " : string.Empty;
             title = $"{lv}{row.Label(_nameMode)} · {row.Distance:F0}";
+        }
+
+        if (_hoverPoint is Point hp)
+        {
+            double dx = anchor.X - hp.X;
+            double dy = anchor.Y - hp.Y;
+            if (dx * dx + dy * dy > 18.0 * 18.0)
+            {
+                _hoveredSpawnId = null;
+                _hoverPoint = null;
+                return;
+            }
         }
 
         var ftTitle = new FormattedText(title, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, BoldFace, 10.5, _textBrush, dpi);
@@ -794,6 +838,31 @@ public sealed class MiniMapCanvas : FrameworkElement
         _leaderPen = lPen;
     }
 
+    private static StreamGeometry CreateUnitArrowGeometry()
+    {
+        var geo = new StreamGeometry();
+        using (var ctx = geo.Open())
+        {
+            ctx.BeginFigure(new Point(0, -10), true, true);
+            ctx.LineTo(new Point(-5, 4), true, false);
+            ctx.LineTo(new Point(0, 0), true, false);
+            ctx.LineTo(new Point(5, 4), true, false);
+        }
+        geo.Freeze();
+        return geo;
+    }
+
+    private static bool IsHitAnnotated(TrackedHit hit)
+    {
+        if (hit.Annotations is not { Count: > 0 } anns) return false;
+        for (int i = 0; i < anns.Count; i++)
+        {
+            if (anns[i].Kind != TrackAnnotationKind.Manual)
+                return true;
+        }
+        return false;
+    }
+
     private static int SafeRoundInt(double value) =>
         double.IsFinite(value) ? (int)Math.Clamp(Math.Round(value), int.MinValue + 1, int.MaxValue - 1) : int.MinValue;
 
@@ -808,7 +877,8 @@ public sealed class MiniMapCanvas : FrameworkElement
             if (h.SpawnId != prev.Id ||
                 SafeRoundInt(h.Y * 4.0) != prev.YQ ||
                 SafeRoundInt(h.X * 4.0) != prev.XQ ||
-                SafeRoundInt(h.Distance) != prev.DistInt)
+                SafeRoundInt(h.Distance) != prev.DistInt ||
+                IsHitAnnotated(h) != prev.IsAnnotated)
             {
                 return true;
             }
@@ -826,7 +896,8 @@ public sealed class MiniMapCanvas : FrameworkElement
             var prev = _renderedSpawnFingerprint[i];
             if (r.SpawnId != prev.Id ||
                 SafeRoundInt(r.Y) != prev.YQ ||
-                SafeRoundInt(r.X) != prev.XQ)
+                SafeRoundInt(r.X) != prev.XQ ||
+                r.Kind != prev.Kind)
             {
                 return true;
             }
@@ -842,11 +913,13 @@ public sealed class MiniMapCanvas : FrameworkElement
         }
         else
         {
-            var arr = new (uint, int, int, int)[_hits.Count];
+            var arr = _renderedHitFingerprint.Length == _hits.Count
+                ? _renderedHitFingerprint
+                : new (uint, int, int, int, bool)[_hits.Count];
             for (int i = 0; i < _hits.Count; i++)
             {
                 var h = _hits[i];
-                arr[i] = (h.SpawnId, SafeRoundInt(h.Y * 4.0), SafeRoundInt(h.X * 4.0), SafeRoundInt(h.Distance));
+                arr[i] = (h.SpawnId, SafeRoundInt(h.Y * 4.0), SafeRoundInt(h.X * 4.0), SafeRoundInt(h.Distance), IsHitAnnotated(h));
             }
             _renderedHitFingerprint = arr;
         }
@@ -857,11 +930,13 @@ public sealed class MiniMapCanvas : FrameworkElement
         }
         else
         {
-            var arr = new (uint, int, int)[_rows.Count];
+            var arr = _renderedSpawnFingerprint.Length == _rows.Count
+                ? _renderedSpawnFingerprint
+                : new (uint, int, int, SpawnKind)[_rows.Count];
             for (int i = 0; i < _rows.Count; i++)
             {
                 var r = _rows[i];
-                arr[i] = (r.SpawnId, SafeRoundInt(r.Y), SafeRoundInt(r.X));
+                arr[i] = (r.SpawnId, SafeRoundInt(r.Y), SafeRoundInt(r.X), r.Kind);
             }
             _renderedSpawnFingerprint = arr;
         }

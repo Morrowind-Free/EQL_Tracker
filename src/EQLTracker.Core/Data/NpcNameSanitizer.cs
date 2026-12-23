@@ -34,6 +34,9 @@ public static partial class NpcNameSanitizer
     [GeneratedRegex(@"(?:\s*\([^)]*\))+\s*$")]
     private static partial Regex TrailingParensRegex();
 
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex MultiSpaceRegex();
+
     public static IReadOnlyList<SanitizedNpcSource> SplitAndCleanBisSources(string? rawHtmlOrText, string? currentZoneName = null)
     {
         if (string.IsNullOrWhiteSpace(rawHtmlOrText))
@@ -106,7 +109,7 @@ public static partial class NpcNameSanitizer
             if (hasMatchingCurrentZone && anySegmentHadZonePrefix && segZoneFolded != currentZoneFolded)
                 continue;
 
-            string noLevel = Regex.Replace(LevelParenRegex().Replace(WebUtility.HtmlDecode(npcText), " "), @"\s+", " ").Trim();
+            string noLevel = MultiSpaceRegex().Replace(LevelParenRegex().Replace(npcText, " "), " ").Trim();
             string clean = CleanSingleTrackLabel(npcText);
             if (string.IsNullOrWhiteSpace(clean))
                 continue;
@@ -138,7 +141,7 @@ public static partial class NpcNameSanitizer
 
         s = LevelParenRegex().Replace(s, " ");
         s = TrailingParensRegex().Replace(s, string.Empty);
-        return Regex.Replace(s, @"\s+", " ").Trim();
+        return MultiSpaceRegex().Replace(s, " ").Trim();
     }
 
     public static (string DisplayLabel, string TrackNpc, string WikiCandidate) ResolveEpicBracketName(string left, string? right)
@@ -171,6 +174,6 @@ public static partial class NpcNameSanitizer
         if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
         string s = LevelParenRegex().Replace(WebUtility.HtmlDecode(raw), " ");
         s = TrailingParensRegex().Replace(s, string.Empty);
-        return Regex.Replace(s, @"\s+", " ").Trim();
+        return MultiSpaceRegex().Replace(s, " ").Trim();
     }
 }

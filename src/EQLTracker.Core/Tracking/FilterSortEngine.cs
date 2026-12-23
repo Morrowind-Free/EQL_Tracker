@@ -8,7 +8,7 @@ public static class FilterSortEngine
     public static IReadOnlyList<SpawnRow> Candidates(WorldFrame world)
     {
         var me = world.Self;
-        var seen = new HashSet<uint>();
+        var seen = new HashSet<uint>(world.Actors.Count);
         var rows = new List<SpawnRow>(world.Actors.Count);
 
         foreach (var actor in world.Actors)
@@ -40,16 +40,18 @@ public static class FilterSortEngine
         TrackSet tracked,
         IReadOnlySet<uint>? precomputedTrackedIds = null)
     {
+        if (precomputedTrackedIds is not null)
+            return Apply(rows, settings, precomputedTrackedIds);
+
         string contain = settings.Contain.Trim();
         string exclude = settings.Exclude.Trim();
         bool trackAware = tracked.Count > 0 && (settings.OnlyTracked || settings.TrackedOnTop);
-        bool usePrecomputed = precomputedTrackedIds is not null;
-        HashSet<uint>? followedIds = trackAware && !usePrecomputed ? new HashSet<uint>() : null;
+        HashSet<uint>? followedIds = trackAware ? new HashSet<uint>() : null;
 
         var filtered = new List<SpawnRow>(rows.Count);
         foreach (var row in rows)
         {
-            bool followed = trackAware && (usePrecomputed ? precomputedTrackedIds!.Contains(row.SpawnId) : row.IsFollowed(tracked));
+            bool followed = trackAware && row.IsFollowed(tracked);
             if (Passes(row, settings, contain, exclude, followed))
             {
                 filtered.Add(row);
@@ -58,36 +60,68 @@ public static class FilterSortEngine
             }
         }
 
-        string mode = settings.NameMode;
-        bool asc = settings.SortAscending;
-        IReadOnlySet<uint>? sortTrackedIds = usePrecomputed ? precomputedTrackedIds : followedIds;
+        filtered.Sort(new SpawnRowComparer(settings.NameMode, settings.SortBy, settings.SortAscending, settings.TrackedOnTop, followedIds));
+        return filtered;
+    }
 
-        filtered.Sort((a, b) =>
+    public static IReadOnlyList<SpawnRow> Apply(
+        IReadOnlyList<SpawnRow> rows,
+        AppSettings settings,
+        IReadOnlySet<uint> trackedIds)
+    {
+        string contain = settings.Contain.Trim();
+        string exclude = settings.Exclude.Trim();
+        bool filterTracked = settings.OnlyTracked;
+
+        var filtered = new List<SpawnRow>(rows.Count);
+        foreach (var row in rows)
         {
-            if (settings.TrackedOnTop && sortTrackedIds is not null && sortTrackedIds.Count > 0)
+            bool followed = trackedIds.Count > 0 && trackedIds.Contains(row.SpawnId);
+            if (filterTracked && !followed)
+                continue;
+            if (Passes(row, settings, contain, exclude, followed))
+                filtered.Add(row);
+        }
+
+        filtered.Sort(new SpawnRowComparer(settings.NameMode, settings.SortBy, settings.SortAscending, settings.TrackedOnTop, trackedIds));
+        return filtered;
+    }
+
+    private readonly struct SpawnRowComparer(
+        string nameMode,
+        string sortBy,
+        bool ascending,
+        bool trackedOnTop,
+        IReadOnlySet<uint>? trackedIds) : IComparer<SpawnRow>
+    {
+        public int Compare(SpawnRow? a, SpawnRow? b)
+        {
+            if (ReferenceEquals(a, b)) return 0;
+            if (a is null) return -1;
+            if (b is null) return 1;
+
+            if (trackedOnTop && trackedIds is not null && trackedIds.Count > 0)
             {
-                int ra = sortTrackedIds.Contains(a.SpawnId) ? 0 : 1;
-                int rb = sortTrackedIds.Contains(b.SpawnId) ? 0 : 1;
+                int ra = trackedIds.Contains(a.SpawnId) ? 0 : 1;
+                int rb = trackedIds.Contains(b.SpawnId) ? 0 : 1;
                 if (ra != rb) return ra.CompareTo(rb);
             }
 
-            int cmp = settings.SortBy switch
+            int cmp = sortBy switch
             {
                 "level" => a.Level.CompareTo(b.Level),
-                "name" => string.Compare(a.Label(mode), b.Label(mode), StringComparison.OrdinalIgnoreCase),
+                "name" => string.Compare(a.Label(nameMode), b.Label(nameMode), StringComparison.OrdinalIgnoreCase),
                 _ => a.Distance.CompareTo(b.Distance),
             };
-            if (!asc) cmp = -cmp;
+            if (!ascending) cmp = -cmp;
             if (cmp != 0) return cmp;
 
             int distCmp = a.Distance.CompareTo(b.Distance);
-            if (!asc) distCmp = -distCmp;
+            if (!ascending) distCmp = -distCmp;
             if (distCmp != 0) return distCmp;
 
             return a.SpawnId.CompareTo(b.SpawnId);
-        });
-
-        return filtered;
+        }
     }
 
     public static IReadOnlyList<TrackedHit> CollectHits(
@@ -101,7 +135,7 @@ public static class FilterSortEngine
         if (tracked.Count == 0) return [];
 
         var me = world.Self;
-        var seen = new HashSet<uint>();
+        var seen = new HashSet<uint>(world.Actors.Count);
         var hits = new List<TrackedHit>();
 
         foreach (var actor in world.Actors)
@@ -109,13 +143,9 @@ public static class FilterSortEngine
             if (!seen.Add(actor.SpawnId))
                 continue;
 
-            var matchedEntry = tracked.FindMatchedEntry(actor.DisplayName, actor.InternalName);
+            var matchedEntry = tracked.FindAndCollectMatches(actor.DisplayName, actor.InternalName, matchedEntryKeys);
             if (matchedEntry is null)
                 continue;
-
-            matchedEntryKeys.Add(matchedEntry.NormalizedKey);
-            if (tracked.Count > 1)
-                tracked.CollectMatchedEntryKeys(actor.DisplayName, actor.InternalName, matchedEntryKeys);
 
             var dir = DirectionMath.Compute(me.Y, me.X, me.Z, me.Heading, actor.Y, actor.X, actor.Z);
             hits.Add(new TrackedHit(

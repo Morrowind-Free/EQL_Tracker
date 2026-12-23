@@ -24,15 +24,17 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
     private const uint ProcessQueryInformation = 0x0400;
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint ListModulesAll = 0x03;
-    private const uint WaitTimeout = 0x00000102;
+    private const uint StillActive = 259;
+    private const uint Th32csSnapProcess = 0x00000002;
 
     private SafeProcessHandle? _handle;
     private int _disposed;
+    private nint _mainWindowHandle;
 
     public int Pid { get; }
     public ulong ModuleBase { get; }
     public string ExePath { get; }
-    public IntPtr MainWindowHandle { get; }
+    public IntPtr MainWindowHandle => Volatile.Read(ref _mainWindowHandle);
 
     private Win32ProcessMemory(SafeProcessHandle handle, int pid, ulong moduleBase, string exePath, IntPtr mainHwnd)
     {
@@ -40,15 +42,31 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
         Pid = pid;
         ModuleBase = moduleBase;
         ExePath = exePath;
-        MainWindowHandle = mainHwnd;
+        _mainWindowHandle = mainHwnd;
     }
 
+    public void UpdateMainWindowHandle(IntPtr hwnd) => Volatile.Write(ref _mainWindowHandle, hwnd);
+
     public static IntPtr GetForegroundWindowHandle() => GetForegroundWindow();
+
+    public static bool IsWindowValid(IntPtr hwnd) =>
+        hwnd != IntPtr.Zero && IsWindow(hwnd) && IsWindowVisible(hwnd);
+
+    public static IntPtr RefreshMainWindowHandle(int pid, IntPtr currentHwnd) =>
+        IsWindowValid(currentHwnd) ? currentHwnd : FindMainWindowForPid(pid);
+
+    public static bool IsForegroundPid(int pid)
+    {
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero) return false;
+        return GetWindowThreadProcessId(fg, out uint fgPid) != 0 && (int)fgPid == pid;
+    }
 
     public static IReadOnlyList<GameProcessInfo> EnumerateClients()
     {
         var result = new List<GameProcessInfo>();
-        foreach (int pid in GetAllPids())
+        IReadOnlyList<int> candidatePids = TryFindPidsByExeName("eqgame.exe") ?? GetAllPids();
+        foreach (int pid in candidatePids)
         {
             using SafeProcessHandle hProc = OpenProcess(ProcessQueryLimitedInformation, false, pid);
             if (hProc.IsInvalid) continue;
@@ -91,7 +109,22 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
     {
         var h = Volatile.Read(ref _handle);
         if (Volatile.Read(ref _disposed) != 0 || h is null || h.IsInvalid || h.IsClosed) return false;
-        return WaitForSingleObject(h, 0) == WaitTimeout;
+
+        bool addedRef = false;
+        try
+        {
+            h.DangerousAddRef(ref addedRef);
+            return GetExitCodeProcess(h.DangerousGetHandle(), out uint exitCode) && exitCode == StillActive;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+        finally
+        {
+            if (addedRef)
+                h.DangerousRelease();
+        }
     }
 
     public bool TryRead(ulong address, Span<byte> buffer)
@@ -128,6 +161,37 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         Interlocked.Exchange(ref _handle, null)?.Dispose();
+    }
+
+    private static IReadOnlyList<int>? TryFindPidsByExeName(string targetExeName)
+    {
+        IntPtr snapshot = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);
+        if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1))
+            return null;
+
+        try
+        {
+            var entry = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            if (!Process32FirstW(snapshot, ref entry))
+                return null;
+
+            var pids = new List<int>();
+            do
+            {
+                if (entry.th32ProcessID != 0 &&
+                    string.Equals(entry.szExeFile, targetExeName, StringComparison.OrdinalIgnoreCase))
+                {
+                    pids.Add((int)entry.th32ProcessID);
+                }
+            }
+            while (Process32NextW(snapshot, ref entry));
+
+            return pids;
+        }
+        finally
+        {
+            CloseHandle(snapshot);
+        }
     }
 
     private static int[] GetAllPids()
@@ -216,13 +280,41 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
         return len > 0 ? sb.ToString(0, len) : "eqgame.exe";
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct PROCESSENTRY32W
+    {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
+    }
+
     private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern SafeProcessHandle OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint WaitForSingleObject(SafeProcessHandle hHandle, uint dwMilliseconds);
+    private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32FirstW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32NextW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool ReadProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, IntPtr lpBuffer, nuint nSize, out nuint lpNumberOfBytesRead);
@@ -241,6 +333,9 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);

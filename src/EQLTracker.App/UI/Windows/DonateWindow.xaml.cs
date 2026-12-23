@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Threading;
 using EQLTracker.App.Platform;
 using EQLTracker.Core.Config;
 using EQLTracker.Core.Localization;
@@ -10,9 +11,11 @@ namespace EQLTracker.App.UI.Windows;
 
 public partial class DonateWindow : Window
 {
+    private readonly DispatcherTimer _geometryTimer;
     private AppSettings _settings;
     private bool _allowClose;
     private bool _syncing;
+    private bool _geometryDirty;
     private bool _isWeChat = true;
 
     public event Action<AppSettings>? SettingsChanged;
@@ -25,7 +28,10 @@ public partial class DonateWindow : Window
         OverlayFocusBehavior.Attach(this);
         ApplyLocalization();
 
-        LocationChanged += (_, _) => SavePosition();
+        _geometryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _geometryTimer.Tick += (_, _) => FlushPendingGeometry();
+
+        LocationChanged += (_, _) => ScheduleGeometrySave();
         Closing += OnWindowClosing;
     }
 
@@ -81,6 +87,7 @@ public partial class DonateWindow : Window
     public void ForceClose()
     {
         _allowClose = true;
+        _geometryTimer.Stop();
         Close();
     }
 
@@ -102,6 +109,22 @@ public partial class DonateWindow : Window
         string lang = _settings.Language;
         string channel = Strings.Get(_isWeChat ? "DonateChannelWeChat" : "DonateChannelAlipay", lang);
         QrPlaceholderText.Text = $"{channel}\n{Strings.Get("DonateQrPlaceholder", lang)}";
+    }
+
+    private void ScheduleGeometrySave()
+    {
+        if (!IsLoaded || _syncing) return;
+        _geometryDirty = true;
+        _geometryTimer.Stop();
+        _geometryTimer.Start();
+    }
+
+    private void FlushPendingGeometry()
+    {
+        _geometryTimer.Stop();
+        if (!_geometryDirty) return;
+        _geometryDirty = false;
+        SavePosition();
     }
 
     private void SavePosition()
@@ -139,6 +162,7 @@ public partial class DonateWindow : Window
 
     private void OnWindowClosing(object? sender, CancelEventArgs e)
     {
+        FlushPendingGeometry();
         if (!_allowClose)
         {
             e.Cancel = true;

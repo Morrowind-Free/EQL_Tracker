@@ -7,7 +7,10 @@ namespace EQLTracker.Core.Memory;
 /// </summary>
 public sealed record ClientBuildIdentity(long FileSize, long LastWriteUtcTicks, string Sha256)
 {
-    public string ShortBuildId => Sha256.Length >= 12 ? Sha256[..12] : Sha256;
+    public string ShortBuildId =>
+        string.IsNullOrEmpty(Sha256)
+            ? "unknown"
+            : (Sha256.Length >= 12 ? Sha256[..12] : Sha256);
 
     public static ClientBuildIdentity FromFile(string path)
     {
