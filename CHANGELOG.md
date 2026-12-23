@@ -5,9 +5,10 @@ All notable changes to **EQL Tracker** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.1] - 2026-12-23
 
 ### Added
+- **Latest-Only GitHub Release Retention**: Updated `.github/workflows/release.yml` so new releases automatically become the sole active Release unless specific tags are preserved via `KEEP_RELEASE_TAGS`, `workflow_dispatch` `keep_tags`, or `[keep-release]` in the release body.
 - **Unified Per-Class BiS Ranking (`BisRankingEngine`)**: Evaluates item stats once per item and scores across all usable `(Class, Slot)` buckets with `Kunark Lv55` vs. `Classic Lv50` era filtering, evergreen item retention, multi-slot support, and `BisClasses` filtering in `GuideWindow`.
 - **Independent EPIC/BiS Class Filters & EPIC Route Planner**: Persist EPIC and BiS class selections independently (`GuideEpicSelectedClasses` / `GuideBisSelectedClasses`), and added an external **Route Planner** (`eql-epic-atlas`) shortcut button on the EPIC tab.
 - **Named-Mob Prefix Normalization**: `NameMatcher.StripLeadingHash` and `NpcNameSanitizer` now handle leading `#` and `*` prefixes cleanly across live matching and Wiki links.
@@ -19,12 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance & Cleanup
 - **Hot-Path Optimizations**: Single-pass `BisRankingEngine` stat parsing (`ParsedItemStats`), event-driven background sync wakeup (`_priorityWake` + lightweight metadata check), SIMD `PeImage.FindRipLeaXrefs`, `[ThreadStatic]` + byte-verified actor ASCII name cache in `SnapshotReader`, `TrackSet` duplicate-name fast paths, non-boxing `FilterSortEngine` comparer, viewport-culled lazy `MiniMapCanvas` label `FormattedText`, and `MainWindow` / ViewModel string memoization.
-- **Code & Docs Alignment**: Removed unused legacy icons/localization keys/events, deduplicated class/slot tables across `BisRankingEngine` / `BisZoneParser` / `GuideWindow`, and updated `README`, `SECURITY.md`, `CONTRIBUTING.md`, and bilingual user guides to match current features.
+- **Code & Docs Alignment**: Removed unused legacy icons/localization keys/events, deduplicated class/slot tables across `BisRankingEngine` / `BisZoneParser` / `GuideWindow`, updated `README`, `SECURITY.md`, `CONTRIBUTING.md`, and bilingual user guides, and regenerated all 14 documentation screenshots (including new annotated `guide-annotated` and `settings-annotated` diagrams).
 
-### 未发布变更摘要（简体中文）
+### 更新摘要（简体中文）
+- **仅保留最新版 Release 发布策略**：更新 `.github/workflows/release.yml`，发布新版后自动下架旧版 GitHub Release（仍支持通过 `KEEP_RELEASE_TAGS`、`keep_tags` 或发布描述中的 `[keep-release]` 手动保留指定旧版）。
 - **分职业统一 BiS 评分与独立筛选**：`BisRankingEngine` 按 `(职业, 槽位)` 分桶统一评估 Kunark 55 / Classic 50 毕业装并支持多槽位匹配；`GuideWindow` 拆分 EPIC 与 BiS 独立职业筛选记忆，并新增 EPIC「路线规划」（`eql-epic-atlas`）快捷按钮。
 - **稳定性与并发修复**：修复 `WikiHoverCardService` 取消异步拉取的 `CancellationTokenSource` 提前释放崩溃风险与弹窗视觉引用滞留；统一 `GameDataCacheStore.LoadFromDisk` 锁序并修复高并发回退空分组问题；限制 MediaWiki 批量请求 URL 长度；修复 `MiniMapWindow` 异步加载失败卡死与回退刷新问题；加固 `OverlayFocusBehavior` 与引擎唤醒逻辑。
-- **性能优化与代码清理**：`BisRankingEngine` 单次解析多职业复用评分；`GameDataSyncService` 事件驱动唤醒替代空转克隆；`PeImage` SIMD 指令扫描；`SnapshotReader` 线程局部缓冲与逐字节校验名称缓存；`MiniMapCanvas` 视口裁剪惰性文字渲染；清理冗余常量/未使用图标与事件，并按现状同步全部文档。
+- **性能优化与代码清理**：`BisRankingEngine` 单次解析多职业复用评分；`GameDataSyncService` 事件驱动唤醒替代空转克隆；`PeImage` SIMD 指令扫描；`SnapshotReader` 线程局部缓冲与逐字节校验名称缓存；`MiniMapCanvas` 视口裁剪惰性文字渲染；清理冗余常量/未使用图标与事件，全面更新中英文档、说明书与 14 张新版功能图解截图（新增 `guide-annotated` 与 `settings-annotated`）。
 
 ## [1.1.0] - 2026-12-22
 
