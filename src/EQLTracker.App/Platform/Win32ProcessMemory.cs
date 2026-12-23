@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using EQLTracker.Core.Memory;
@@ -46,8 +45,6 @@ public sealed class Win32ProcessMemory : IMemorySource, IDisposable
     }
 
     public void UpdateMainWindowHandle(IntPtr hwnd) => Volatile.Write(ref _mainWindowHandle, hwnd);
-
-    public static IntPtr GetForegroundWindowHandle() => GetForegroundWindow();
 
     public static bool IsWindowValid(IntPtr hwnd) =>
         hwnd != IntPtr.Zero && IsWindow(hwnd) && IsWindowVisible(hwnd);

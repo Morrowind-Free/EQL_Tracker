@@ -43,7 +43,10 @@ public sealed partial class EqlWikiClient
         if (string.IsNullOrWhiteSpace(titleOrSearch))
             return WikiOrigin + "/";
 
-        string clean = titleOrSearch.Trim().Replace(' ', '_');
+        string clean = titleOrSearch.Trim().TrimStart('#', '*').Trim();
+        if (clean.Length == 0)
+            return WikiOrigin + "/";
+        clean = clean.Replace(' ', '_');
         return $"{WikiOrigin}/index.php?title=Special:Search&go=Go&search={Uri.EscapeDataString(clean)}";
     }
 
@@ -188,14 +191,41 @@ public sealed partial class EqlWikiClient
         var results = new List<WikiEntitySummary>();
         if (titles.Count == 0) return results;
 
-        // MediaWiki allows up to 50 titles per query
-        for (int i = 0; i < titles.Count; i += 50)
+        // MediaWiki allows up to 50 titles per query; cap both count (<=40) and escaped URL length (<=1500) to avoid HTTP 414
+        const int maxTitlesPerBatch = 40;
+        const int maxEscapedQueryChars = 1500;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var uniqueTitles = new List<string>(titles.Count);
+        foreach (string raw in titles)
         {
-            if (i > 0)
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            string t = raw.Trim();
+            if (seen.Add(t))
+                uniqueTitles.Add(t);
+        }
+
+        int idx = 0;
+        bool firstBatch = true;
+        while (idx < uniqueTitles.Count)
+        {
+            if (!firstBatch)
                 await Task.Delay(250, ct).ConfigureAwait(false);
+            firstBatch = false;
             ct.ThrowIfCancellationRequested();
-            var chunk = titles.Skip(i).Take(50).Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            if (chunk.Count == 0) continue;
+
+            var chunk = new List<string>(Math.Min(maxTitlesPerBatch, uniqueTitles.Count - idx));
+            int escapedLen = 0;
+            while (idx < uniqueTitles.Count && chunk.Count < maxTitlesPerBatch)
+            {
+                string candidate = uniqueTitles[idx];
+                int candEscapedLen = Uri.EscapeDataString(candidate).Length;
+                int extra = (chunk.Count > 0 ? 3 : 0) + candEscapedLen; // "%7C" is 3 chars
+                if (chunk.Count > 0 && escapedLen + extra > maxEscapedQueryChars)
+                    break;
+                chunk.Add(candidate);
+                escapedLen += extra;
+                idx++;
+            }
 
             string joined = string.Join("|", chunk);
             string url = $"{ApiEndpoint}?action=query&prop=revisions&titles={Uri.EscapeDataString(joined)}&rvprop=content|timestamp&rvslots=main&redirects=1&format=json&formatversion=2";

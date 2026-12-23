@@ -48,7 +48,7 @@ dotnet test EQL_Tracker.sln -c Release
 # 直接启动程序
 dotnet run --project src/EQLTracker.App/EQLTracker.App.csproj -c Release
 
-# 运行无头 UI 冒烟测试（验证主题切换、主窗口与小地图布局）
+# 运行无头 UI 冒烟测试（验证主题/强调色切换、主窗口、小地图、设置、Guide 与捐赠子窗口）
 src\EQLTracker.App\bin\Release\net8.0-windows\EQL_Tracker.exe --smoke-test
 
 # 打包便携版 ZIP（含独立 exe、离线 HTML 说明书、文档与 SHA-256 校验，输出到 dist/）
@@ -62,15 +62,18 @@ pwsh -File scripts/publish.ps1
 
 ## 核心特性
 
-- **全自动内存定位**：通过 x64 指令特征扫描 `eqgame.exe` PE 段（`.text`、`.rdata`、`.data`），并配备运行时回退扫描器，按客户端 SHA-256 哈希自动缓存偏移。
+- **全自动内存定位与自愈校验**：通过 x64 指令特征扫描 `eqgame.exe` PE 段（`.text`、`.rdata`、`.data`），并配备运行时回退扫描器与按客户端 SHA-256 偏移缓存；自动读取 `EQWorldData` 识别 Raid/副本权威地图名，并通过逐帧校验（`WorldFrameValidator` + `AutoRelocationMonitor`）在异常时自动重定位。
 - **严格只读安全承诺**：仅使用 `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION`（`0x0410`）打开游戏进程——绝不写内存、绝不注入 DLL、绝不发送模拟按键。
-- **目标蹲守与按区域记忆**：
-  - 支持点击列表行、点击小地图点位、搜索快捷添加、以及通过 `+ 跟踪` 抽屉批量添加逗号分隔规则（支持 **精准** / **包含** 两种模式），未刷出也可提前蹲守。
-  - 每个地图区域（Zone）的跟踪规则自动保存与恢复，进区前队列也会自动合并。
+- **目标蹲守与按区域/副本记忆**：
+  - 支持点击列表行、点击小地图点位、搜索快捷添加、在 EPIC/种族/BiS 联动窗一键勾选，或通过 `+ 跟踪` 抽屉批量添加逗号分隔规则（支持 **精准** / **包含** 模式，自动兼容 `#`/`*` 前缀），未刷出也可提前蹲守。
+  - 每个区域/副本（Normal vs. Raid）的跟踪规则与多来源注释（手动、EPIC、种族、BiS、PH）自动保存与恢复，进区前队列也会自动合并。
   - 目标从「未刷出」变为「刷出」时自动播放提示音。
+- **EPIC / 种族 / BiS 毕业装联动与 Wiki 悬停面板**：
+  - 独立非激活联动窗（`[EPIC]`、`[种族]`、`[BiS]`），内置 `Kunark 55级` / `旧大陆 50级` 分职业 BiS 评分、EPIC 与 BiS 独立 16 职业过滤、种族与多槽位过滤、普通/Raid 过滤、占位怪（PH）快捷跟踪与 `/way`、`/say` 快捷复制，并提供外部 EPIC 路线规划器（`eql-epic-atlas`）入口。
+  - 礼貌限速的本地 GZip 缓存（`eqlegendstools.com` 与 `eqlwiki.com/api.php`），为列表与联动条目提供集成了实时遥测与 Wiki 属性/刷新时间/PH/掉落的悬停详情卡片（`WikiHoverCardService`）与右键菜单。
 - **实时刷怪列表**：按类型（怪/NPC、玩家、宠）、等级区间、距离区间、包含/排除关键词筛选；支持按距离/等级/名字排序；可拖拽调整列顺序与列宽；一键切换界面名与内部名。
-- **独立实时小地图**：解析游戏 `maps/*.txt` 地形线与地标，自动发现 `Default`、`Brewall`、`Good` 等地图包，支持滚轮缩放、拖拽平移、自动居中、全目标点位与点击跟踪。
-- **悬浮窗人体工学**：点击按钮与列表不抢游戏焦点（仅输入框激活，按 `Enter`/`Esc` 自动归还焦点）；支持收起成迷你栏、深/浅色主题与透明度调节（`35%–98%`）、多开 PID 切换及系统托盘集成。
+- **独立实时小地图**：解析游戏 `maps/*.txt` 地形线与地标，自动发现 `Default`、`Brewall`、`Good` 等地图包，支持滚轮缩放、拖拽平移、自动居中、全目标点位、同名怪防重叠聚合（`智能防重叠 ×N` / `同名仅标最近` / `精简小字全显`）、悬停显名与点击跟踪。
+- **悬浮窗人体工学与统一设置**：点击按钮与列表不抢游戏焦点（仅输入框激活，按 `Enter`/`Esc` 自动归还焦点）；支持收起成迷你栏、深/浅色主题、8 套强调色与自定义 HEX 配色、透明度调节（`35%–98%`）、中英双语切换、自适应刷新率、多开 PID 切换及系统托盘集成。
 
 ## 项目结构
 
@@ -79,14 +82,15 @@ EQL_Tracker.sln
 ├── src/
 │   ├── EQLTracker.Core/          # 无 UI 框架依赖的核心逻辑 (net8.0)
 │   │   ├── Config/               # AppSettings、SettingsStore、FileStorage
+│   │   ├── Data/                 # BisRankingEngine、EPIC/种族/BiS 解析器、EqlWikiClient、CacheStore、SyncService、ZoneIdentity
 │   │   ├── Localization/         # 中英双语词条与方位描述
-│   │   ├── Map/                  # EverQuest maps/*.txt 解析与地图包发现
-│   │   ├── Memory/               # PE32+ 解析、特征与回退定位器、SnapshotReader、OffsetCache
+│   │   ├── Map/                  # EverQuest maps/*.txt 解析、地图包发现、MiniMapLabelLayout
+│   │   ├── Memory/               # PE32+ 解析、特征与回退定位器、SnapshotReader、WorldFrameValidator、OffsetCache
 │   │   ├── Tracking/             # DirectionMath、NameMatcher、TrackSet、FilterSortEngine、RefreshScheduler
-│   │   └── UI/                   # ThemePalettes（深色 / 浅色配色令牌）
+│   │   └── UI/                   # ThemePalettes（主题与强调色令牌）、WindowPlacementMath
 │   └── EQLTracker.App/           # WPF 悬浮窗桌面程序 (net8.0-windows)
-│       ├── Platform/             # Win32ProcessMemory、OverlayFocusBehavior、TrayIconManager、ElevationHelper
-│       └── UI/                   # MainWindow、MiniMapWindow、MiniMapCanvas、TrackerListView、ViewModels、Themes
+│       ├── Platform/             # Win32ProcessMemory、OverlayFocusBehavior、TrayIconManager、ElevationHelper、ChimePlayer
+│       └── UI/                   # MainWindow、MiniMapWindow、MiniMapCanvas、GuideWindow、SettingsWindow、DonateWindow、WikiHoverCardService
 ├── tests/
 │   └── EQLTracker.Tests/         # xUnit 单元测试套件
 ├── tools/
@@ -97,10 +101,11 @@ EQL_Tracker.sln
 
 ## 运行时数据
 
-用户设置、客户端偏移缓存与错误日志均保存在 `%LOCALAPPDATA%\EQL_Tracker\`：
+用户设置、客户端偏移缓存、可选游戏数据缓存与错误日志均保存在 `%LOCALAPPDATA%\EQL_Tracker\`：
 
 - `settings.json` —— 界面偏好、筛选条件、列布局与各区域跟踪预设（`ZoneTrackPresets`）
 - `offsets-cache.json` —— 按 `eqgame.exe` SHA-256 缓存的自动定位偏移
+- `cache/` —— GZip 压缩的 EPIC、种族、区域索引、分区域 BiS（`zones/*.json.gz`）及 Wiki 摘要缓存（`manifest.json`、`wiki-entities.json.gz`）
 - `error.log` —— 未捕获异常日志
 
 ## 参与贡献与安全政策

@@ -383,8 +383,9 @@ public sealed class TrackSet
 
         string fd = NameMatcher.FoldName(displayName);
         string fi = NameMatcher.FoldName(internalName);
+        bool sameFolded = string.Equals(fi, fd, StringComparison.Ordinal);
         if ((fd.Length > 0 && _foldedMatchSet.Contains(fd)) ||
-            (fi.Length > 0 && _foldedMatchSet.Contains(fi)))
+            (!sameFolded && fi.Length > 0 && _foldedMatchSet.Contains(fi)))
         {
             return true;
         }
@@ -392,9 +393,10 @@ public sealed class TrackSet
         if (_plainMatchSet.Count > 0 || _baseMatchSet.Count > 0)
         {
             string pd = NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fd));
-            string pi = NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fi));
+            string pi = sameFolded ? pd : NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fi));
+            bool samePlain = string.Equals(pi, pd, StringComparison.Ordinal);
             if ((pd.Length > 0 && _plainMatchSet.Contains(pd)) ||
-                (pi.Length > 0 && _plainMatchSet.Contains(pi)))
+                (!samePlain && pi.Length > 0 && _plainMatchSet.Contains(pi)))
             {
                 return true;
             }
@@ -402,9 +404,9 @@ public sealed class TrackSet
             if (_baseMatchSet.Count > 0)
             {
                 string bd = NameMatcher.StripLeadingArticle(pd);
-                string bi = NameMatcher.StripLeadingArticle(pi);
+                string bi = samePlain ? bd : NameMatcher.StripLeadingArticle(pi);
                 if ((bd.Length >= 3 && _baseMatchSet.Contains(bd)) ||
-                    (bi.Length >= 3 && _baseMatchSet.Contains(bi)))
+                    (!samePlain && bi.Length >= 3 && _baseMatchSet.Contains(bi)))
                 {
                     return true;
                 }
@@ -429,8 +431,9 @@ public sealed class TrackSet
 
         string fd = NameMatcher.FoldName(displayName);
         string fi = NameMatcher.FoldName(internalName);
+        bool sameFolded = string.Equals(fi, fd, StringComparison.Ordinal);
         bool foldedHit = (fd.Length > 0 && _foldedMatchSet.Contains(fd)) ||
-                         (fi.Length > 0 && _foldedMatchSet.Contains(fi));
+                         (!sameFolded && fi.Length > 0 && _foldedMatchSet.Contains(fi));
 
         string pd = string.Empty;
         string pi = string.Empty;
@@ -440,17 +443,18 @@ public sealed class TrackSet
         if (_plainMatchSet.Count > 0 || _baseMatchSet.Count > 0)
         {
             pd = NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fd));
-            pi = NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fi));
+            pi = sameFolded ? pd : NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fi));
+            bool samePlain = string.Equals(pi, pd, StringComparison.Ordinal);
             plainHit = (pd.Length > 0 && _plainMatchSet.Contains(pd)) ||
-                       (pi.Length > 0 && _plainMatchSet.Contains(pi));
+                       (!samePlain && pi.Length > 0 && _plainMatchSet.Contains(pi));
             if (_baseMatchSet.Count > 0)
             {
                 bd = NameMatcher.StripLeadingArticle(pd);
-                bi = NameMatcher.StripLeadingArticle(pi);
+                bi = samePlain ? bd : NameMatcher.StripLeadingArticle(pi);
                 if (!plainHit)
                 {
                     plainHit = (bd.Length >= 3 && _baseMatchSet.Contains(bd)) ||
-                               (bi.Length >= 3 && _baseMatchSet.Contains(bi));
+                               (!samePlain && bi.Length >= 3 && _baseMatchSet.Contains(bi));
                 }
             }
         }
@@ -483,8 +487,9 @@ public sealed class TrackSet
 
         string fd = NameMatcher.FoldName(displayName);
         string fi = NameMatcher.FoldName(internalName);
+        bool sameFolded = string.Equals(fi, fd, StringComparison.Ordinal);
         bool foldedHit = (fd.Length > 0 && _foldedMatchSet.Contains(fd)) ||
-                         (fi.Length > 0 && _foldedMatchSet.Contains(fi));
+                         (!sameFolded && fi.Length > 0 && _foldedMatchSet.Contains(fi));
 
         string pd = string.Empty;
         string pi = string.Empty;
@@ -494,17 +499,18 @@ public sealed class TrackSet
         if (_plainMatchSet.Count > 0 || _baseMatchSet.Count > 0)
         {
             pd = NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fd));
-            pi = NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fi));
+            pi = sameFolded ? pd : NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fi));
+            bool samePlain = string.Equals(pi, pd, StringComparison.Ordinal);
             plainHit = (pd.Length > 0 && _plainMatchSet.Contains(pd)) ||
-                       (pi.Length > 0 && _plainMatchSet.Contains(pi));
+                       (!samePlain && pi.Length > 0 && _plainMatchSet.Contains(pi));
             if (_baseMatchSet.Count > 0)
             {
                 bd = NameMatcher.StripLeadingArticle(pd);
-                bi = NameMatcher.StripLeadingArticle(pi);
+                bi = samePlain ? bd : NameMatcher.StripLeadingArticle(pi);
                 if (!plainHit)
                 {
                     plainHit = (bd.Length >= 3 && _baseMatchSet.Contains(bd)) ||
-                               (bi.Length >= 3 && _baseMatchSet.Contains(bi));
+                               (!samePlain && bi.Length >= 3 && _baseMatchSet.Contains(bi));
                 }
             }
         }
@@ -543,11 +549,13 @@ public sealed class TrackSet
 
         string fd = NameMatcher.FoldName(displayName);
         string fi = NameMatcher.FoldName(internalName);
+        bool sameFolded = string.Equals(fi, fd, StringComparison.Ordinal);
         bool needPlain = _plainMatchSet.Count > 0 || _baseMatchSet.Count > 0;
         string pd = needPlain ? NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fd)) : string.Empty;
-        string pi = needPlain ? NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fi)) : string.Empty;
+        string pi = needPlain ? (sameFolded ? pd : NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fi))) : string.Empty;
+        bool samePlain = needPlain && string.Equals(pi, pd, StringComparison.Ordinal);
         string bd = _baseMatchSet.Count > 0 ? NameMatcher.StripLeadingArticle(pd) : string.Empty;
-        string bi = _baseMatchSet.Count > 0 ? NameMatcher.StripLeadingArticle(pi) : string.Empty;
+        string bi = _baseMatchSet.Count > 0 ? (samePlain ? bd : NameMatcher.StripLeadingArticle(pi)) : string.Empty;
 
         foreach (var entry in _entries)
         {
@@ -562,10 +570,12 @@ public sealed class TrackSet
         {
             string fd = NameMatcher.FoldName(row.DisplayName);
             string fi = NameMatcher.FoldName(row.InternalName);
+            bool sameFolded = string.Equals(fi, fd, StringComparison.Ordinal);
             string pd = NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fd));
-            string pi = NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fi));
+            string pi = sameFolded ? pd : NameMatcher.StripLeadingHash(NameMatcher.PlainFromFolded(fi));
+            bool samePlain = string.Equals(pi, pd, StringComparison.Ordinal);
             string bd = NameMatcher.StripLeadingArticle(pd);
-            string bi = NameMatcher.StripLeadingArticle(pi);
+            string bi = samePlain ? bd : NameMatcher.StripLeadingArticle(pi);
 
             bool removed = false;
             for (int i = _entries.Count - 1; i >= 0; i--)

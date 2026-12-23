@@ -82,6 +82,25 @@ public sealed record WorldFrame(
 public static class SnapshotReader
 {
     private const uint PetNone = 0xFFFFFFFF;
+    private const int MaxCachedActorNames = 2048;
+
+    private sealed class CachedActorNames
+    {
+        public byte[]? InternalBytes;
+        public string InternalText = string.Empty;
+        public byte[]? DisplayBytes;
+        public string DisplayText = string.Empty;
+    }
+
+    private sealed class WalkScratch
+    {
+        public readonly HashSet<ulong> Seen = new(256);
+        public readonly Queue<ulong> Queue = new(256);
+        public readonly Dictionary<uint, CachedActorNames> NameCache = new(256);
+    }
+
+    [ThreadStatic]
+    private static WalkScratch? t_scratch;
 
     public static WorldFrame? TryReadWorld(IMemorySource mem, ulong moduleBase, MemoryOffsets offsets)
     {
@@ -99,9 +118,15 @@ public static class SnapshotReader
         int readSize = offsets.SpawnReadSize;
         byte[] buf = ArrayPool<byte>.Shared.Rent(readSize);
 
-        // Walk spawn doubly-linked list
-        var seen = new HashSet<ulong>(256);
-        var queue = new Queue<ulong>(256);
+        // Walk spawn doubly-linked list using thread-local scratch collections
+        var scratch = t_scratch ??= new WalkScratch();
+        var seen = scratch.Seen;
+        var queue = scratch.Queue;
+        var nameCache = scratch.NameCache;
+        seen.Clear();
+        queue.Clear();
+        if (nameCache.Count > MaxCachedActorNames)
+            nameCache.Clear();
         queue.Enqueue(playerAddr);
 
         PlayerInfo? self = null;
@@ -209,14 +234,14 @@ public static class SnapshotReader
                     }
                     else if (marker != 2)
                     {
-                        if (!TryReadPrintableCString(spawnSpan.Slice(MemoryOffsets.SpawnInternal, MemoryOffsets.InternalNameLimit), out string internalName) ||
-                            !TryReadPrintableCString(spawnSpan.Slice(MemoryOffsets.SpawnDisplay, MemoryOffsets.DisplayNameLimit), out string displayName))
+                        uint spawnId = BinaryPrimitives.ReadUInt32LittleEndian(spawnSpan.Slice(MemoryOffsets.SpawnId, 4));
+                        if (!TryReadPrintableCachedAscii(spawnSpan.Slice(MemoryOffsets.SpawnInternal, MemoryOffsets.InternalNameLimit), spawnId, isDisplay: false, nameCache, out string internalName) ||
+                            !TryReadPrintableCachedAscii(spawnSpan.Slice(MemoryOffsets.SpawnDisplay, MemoryOffsets.DisplayNameLimit), spawnId, isDisplay: true, nameCache, out string displayName))
                         {
                             corruptActorNodes++;
                         }
                         else if (!IsCorpse(marker, internalName.AsSpan()))
                         {
-                            uint spawnId = BinaryPrimitives.ReadUInt32LittleEndian(spawnSpan.Slice(MemoryOffsets.SpawnId, 4));
                             int? hp = hasHpOffset ? BinaryPrimitives.ReadInt32LittleEndian(spawnSpan.Slice(offsets.SpawnHp!.Value, 4)) : null;
                             uint ownerId = InBounds(offsets.SpawnOwner, 4, readSize) ? BinaryPrimitives.ReadUInt32LittleEndian(spawnSpan.Slice(offsets.SpawnOwner!.Value, 4)) : 0;
 
@@ -249,6 +274,8 @@ public static class SnapshotReader
         }
         finally
         {
+            seen.Clear();
+            queue.Clear();
             ArrayPool<byte>.Shared.Return(buf);
         }
 
@@ -369,15 +396,16 @@ public static class SnapshotReader
         return true;
     }
 
-    private static bool TryReadPrintableCString(ReadOnlySpan<byte> span, out string value)
+    private static bool TryReadPrintableCachedAscii(
+        ReadOnlySpan<byte> span,
+        uint spawnId,
+        bool isDisplay,
+        Dictionary<uint, CachedActorNames> cache,
+        out string value)
     {
         int nul = span.IndexOf((byte)0);
         if (nul >= 0) span = span[..nul];
-        if (span.IsEmpty)
-        {
-            value = string.Empty;
-            return true;
-        }
+
         for (int i = 0; i < span.Length; i++)
         {
             byte b = span[i];
@@ -387,7 +415,41 @@ public static class SnapshotReader
                 return false;
             }
         }
+
+        if (span.IsEmpty)
+        {
+            value = string.Empty;
+            return true;
+        }
+
+        if (cache.TryGetValue(spawnId, out var slot))
+        {
+            byte[]? cachedBytes = isDisplay ? slot.DisplayBytes : slot.InternalBytes;
+            if (cachedBytes is not null && cachedBytes.AsSpan().SequenceEqual(span))
+            {
+                value = isDisplay ? slot.DisplayText : slot.InternalText;
+                return true;
+            }
+        }
+        else
+        {
+            if (cache.Count >= MaxCachedActorNames)
+                cache.Clear();
+            slot = new CachedActorNames();
+            cache[spawnId] = slot;
+        }
+
         value = Encoding.ASCII.GetString(span);
+        if (isDisplay)
+        {
+            slot.DisplayBytes = span.ToArray();
+            slot.DisplayText = value;
+        }
+        else
+        {
+            slot.InternalBytes = span.ToArray();
+            slot.InternalText = value;
+        }
         return true;
     }
 

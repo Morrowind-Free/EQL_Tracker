@@ -93,10 +93,18 @@ public static partial class NameMatcher
     public static string PlainName(string? name) => PlainFromFolded(FoldName(name));
 
     /// <summary>
-    /// Removes a single leading '#' prefix used by EQ named-mob internal names (e.g. "#Kahaptra_Z'Taj00").
+    /// Removes leading '#' or '*' prefixes used by EQ named-mob names (e.g. "#Kahaptra_Z'Taj00", "*Stanos Herkanor").
     /// </summary>
-    public static string StripLeadingHash(string folded) =>
-        folded.Length > 1 && folded[0] == '#' ? folded[1..].TrimStart() : folded;
+    public static string StripLeadingHash(string folded)
+    {
+        if (folded.Length <= 1) return folded;
+        int i = 0;
+        while (i < folded.Length && (folded[i] == '#' || folded[i] == '*'))
+            i++;
+        while (i < folded.Length && folded[i] == ' ')
+            i++;
+        return i > 0 && i < folded.Length ? folded[i..] : folded;
+    }
 
     /// <summary>
     /// Removes a leading English article ("a ", "an ", "the ") from an already-folded name

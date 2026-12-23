@@ -107,7 +107,8 @@ public sealed record BisItemInfo(
     ExpansionEra Era = ExpansionEra.Classic,
     double PowerScore = 0,
     bool IsEndgameBiS = false,
-    int GlobalSlotRank = 0);
+    int GlobalSlotRank = 0,
+    [property: JsonIgnore] IReadOnlyList<string>? BisClasses = null);
 
 public sealed record WikiEntitySummary(
     string Title,

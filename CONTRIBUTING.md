@@ -19,7 +19,7 @@ dotnet test EQL_Tracker.sln -c Release
 ## Architecture Guidelines / 架构规范
 
 1. **Core vs. App Separation (`EQLTracker.Core` vs `EQLTracker.App`)**:
-   - Keep `EQLTracker.Core` strictly framework-free (`net8.0`, no WPF or WinForms references) so all memory parsing, tracking math, map parsing, localization, and settings logic remain unit-testable.
+   - Keep `EQLTracker.Core` strictly framework-free (`net8.0`, no WPF or WinForms references) so all memory parsing, tracking math, map parsing, game-data parsing/ranking, localization, and settings logic remain unit-testable.
    - Keep Win32 P/Invoke, WPF windows, and tray/audio integration inside `EQLTracker.App`.
 2. **Strictly Read-Only Rule / 严格只读红线**:
    - Never add memory-writing, DLL-injection, packet-spoofing, or input-simulation features. All process handles must remain `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION` only.
@@ -34,7 +34,7 @@ Before opening a Pull Request, please run:
 # 1. All unit tests must pass
 dotnet test EQL_Tracker.sln -c Release
 
-# 2. Headless WPF smoke test (verifies Dark/Light theme swap, MainWindow, and MiniMapWindow)
+# 2. Headless WPF smoke test (verifies Dark/Light theme & accent swap, MainWindow, MiniMapWindow, SettingsWindow, GuideWindow, and DonateWindow)
 src\EQLTracker.App\bin\Release\net8.0-windows\EQL_Tracker.exe --smoke-test
 ```
 

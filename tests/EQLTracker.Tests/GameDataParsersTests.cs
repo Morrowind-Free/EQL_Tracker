@@ -56,6 +56,19 @@ public sealed class GameDataParsersTests
         Assert.DoesNotContain("|", wizStep.Summary);
         Assert.Contains("Kill goblin wizard", wizStep.Summary);
 
+        // Pick-up + turn-in to a bracketed NPC should be classified as Talk and remain trackable
+        const string turnInHtml = """
+            <!DOCTYPE html><html><script>
+            const CLASSES={ENC:["Enchanter","",""]};
+            const DATA={};
+            DATA.ENC=[["Oggok",[[14,"Pick up Large Muddy Sandals by Brokk's hut (230, 380) and give them to [Bozlum Blossom] (540, 1150), get {Scribbled Parchment}"]]]];
+            </script></html>
+            """;
+        var turnInEpics = EpicQuestParser.ParseHtml(turnInHtml);
+        var enc14 = Assert.Single(turnInEpics);
+        Assert.Equal("Bozlum Blossom", enc14.TargetNpc);
+        Assert.Equal(QuestTargetKind.Talk, enc14.TargetKind);
+
         // Multi-part city disambiguation (Kaladim/Felwithe/Neriak/Erudin/Cabilis/Qeynos)
         const string cityHtml = """
             <!DOCTYPE html><html><head><script>
@@ -118,10 +131,17 @@ public sealed class GameDataParsersTests
                   <span class="effect-chip">Proc: Tap</span>
                   <div class="loot-source">Queen Velazul Di`zok</div>
                 </li>
+                <li class="loot-row" data-loot-name="Spiked Pauldrons">
+                  <div class="rank">2</div>
+                  <div class="loot-source">Queen Velazul Di`zok</div>
+                </li>
               </ol>
             </section>
             <script id="zoneTooltipData" type="application/json">
-            {"itemTips":{"Shard of Night":{"name":"Shard of Night","flags":"Lore · Attunable","lines":["Slot: PRIMARY","DMG: 21","Class: SHD","Drops From: Chardok: Queen Velazul Di`zok"]}}}
+            {"itemTips":{
+              "Shard of Night":{"name":"Shard of Night","flags":"Lore · Attunable","lines":["Slot: PRIMARY","DMG: 21","Class: SHD","Drops From: Chardok: Queen Velazul Di`zok"]},
+              "Spiked Pauldrons":{"name":"Spiked Pauldrons","flags":"","lines":["Slot: SHOULDER","AC: 15","Class: ALL except NEC WIZ MAG ENC"]}
+            }}
             </script>
             """;
         var wikiDrops = new Dictionary<(string, string), DropInstanceType>
@@ -130,14 +150,20 @@ public sealed class GameDataParsersTests
         };
 
         var (items, summaries) = BisZoneParser.ParseZonePage(zoneHtml, "Chardok", "chardok", true, wikiDrops);
-        var item = Assert.Single(items);
-        Assert.Equal("Shard of Night", item.ItemName);
+        Assert.Equal(2, items.Count);
+        var item = Assert.Single(items, i => i.ItemName == "Shard of Night");
         Assert.Equal("PRIMARY", item.Slot);
         Assert.Equal(["SHD"], item.Classes);
         Assert.Equal(DropInstanceType.Raid, item.InstanceMode);
         Assert.Equal("Queen Velazul Di`zok", item.DropNpc);
 
-        var sum = Assert.Single(summaries);
+        var pauldrons = Assert.Single(items, i => i.ItemName == "Spiked Pauldrons");
+        Assert.Equal("SHOULDERS", pauldrons.Slot);
+        Assert.Contains("WAR", pauldrons.Classes);
+        Assert.DoesNotContain("WIZ", pauldrons.Classes);
+        Assert.DoesNotContain("except", pauldrons.Classes);
+
+        var sum = Assert.Single(summaries, s => s.Title == "Shard of Night");
         Assert.Equal(WikiEntityKind.Item, sum.Kind);
         Assert.Contains("Lore · Attunable", sum.SummaryLines);
 
@@ -377,5 +403,23 @@ public sealed class GameDataParsersTests
         var resolved = ZoneAliasRegistry.Resolve("", "", "Mystery Dungeon", "", 0);
         ZoneAliasRegistry.TryResolveByText("Mystery Dungeon", out var byText);
         Assert.Equal(resolved.BaseZoneKey, byText.BaseZoneKey);
+    }
+
+    [Fact]
+    public void EpicQuestParser_SupportsItemPipeWikiOverrideAndMixedNoPage()
+    {
+        const string html = """
+            <!DOCTYPE html><html><script>
+            const CLASSES={DRU:["Druid","",""]};
+            const DATA={};
+            DATA.DRU=[["Burning Woods",[[5,"Loot {No Page Dust} and give {Seal|Seal of Thorns} to [Telin Darkforest]"]]]];
+            const NO_PAGE=new Set(["no page dust"]);
+            </script></html>
+            """;
+
+        var epics = EpicQuestParser.ParseHtml(html);
+        var step = Assert.Single(epics);
+        Assert.Equal(["No Page Dust", "Seal"], step.Items);
+        Assert.Equal(["Seal of Thorns"], step.ItemWikiTitles);
     }
 }

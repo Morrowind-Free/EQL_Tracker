@@ -309,4 +309,16 @@ public sealed class AppUiLogicTests
         Assert.Equal(0, dx, 6);
         Assert.Equal(-1, dy, 6);
     }
+
+    [Fact]
+    public void WikiLauncher_IsAllowedExternalToolUrl_EnforcesStrictAllowlist()
+    {
+        Assert.True(EQLTracker.App.UI.Controls.WikiLauncher.IsAllowedExternalToolUrl(EQLTracker.App.UI.Controls.WikiLauncher.EpicAtlasUrl));
+        Assert.True(EQLTracker.App.UI.Controls.WikiLauncher.IsAllowedExternalToolUrl("https://morrowind-free.github.io/eql-epic-atlas/index.html"));
+        Assert.False(EQLTracker.App.UI.Controls.WikiLauncher.IsAllowedExternalToolUrl("http://morrowind-free.github.io/eql-epic-atlas/"));
+        Assert.False(EQLTracker.App.UI.Controls.WikiLauncher.IsAllowedExternalToolUrl("https://morrowind-free.github.io/other-repo/"));
+        Assert.False(EQLTracker.App.UI.Controls.WikiLauncher.IsAllowedExternalToolUrl("https://evil.example.com/eql-epic-atlas/"));
+        Assert.False(EQLTracker.App.UI.Controls.WikiLauncher.IsAllowedExternalToolUrl("https://morrowind-free.github.io:8443/eql-epic-atlas/"));
+        Assert.False(EQLTracker.App.UI.Controls.WikiLauncher.IsAllowedExternalToolUrl("https://user@morrowind-free.github.io/eql-epic-atlas/"));
+    }
 }

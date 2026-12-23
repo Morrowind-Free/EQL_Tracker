@@ -164,6 +164,10 @@ public partial class SettingsWindow : Window
         }
         RefreshMemoryInfoText();
         RefreshCacheStatsText();
+        bool running = _syncService.IsManualSyncRunning;
+        SetSyncButtonsEnabled(!running);
+        BtnSyncCancel.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        SyncProgressBar.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         OverlayFocusBehavior.SafeShow(this);
     }
 

@@ -23,10 +23,11 @@
 - [4. Target Tracking & Per-Zone Auto-Memory](#4-target-tracking--per-zone-auto-memory)
 - [5. Filtering, Sorting & Custom Columns](#5-filtering-sorting--custom-columns)
 - [6. Understanding Directions & 3D Elevation](#6-understanding-directions--3d-elevation)
-- [7. Standalone Real-Time Mini-Map](#7-standalone-real-time-mini-map)
-- [8. Overlay Ergonomics, Themes, Multi-Client & System Tray](#8-overlay-ergonomics-themes-multi-client--system-tray)
-- [9. Configuration Files & Backup](#9-configuration-files--backup)
-- [10. Troubleshooting & FAQ](#10-troubleshooting--faq)
+- [7. EPIC / Races / BiS Guide & EQL Wiki Hover Cards](#7-epic--races--bis-guide--eql-wiki-hover-cards)
+- [8. Standalone Real-Time Mini-Map](#8-standalone-real-time-mini-map)
+- [9. Overlay Ergonomics, Settings, Multi-Client & System Tray](#9-overlay-ergonomics-settings-multi-client--system-tray)
+- [10. Configuration Files & Backup](#10-configuration-files--backup)
+- [11. Troubleshooting & FAQ](#11-troubleshooting--faq)
 
 ---
 
@@ -39,15 +40,16 @@
 > [!IMPORTANT]
 > **Strictly Read-Only Guarantee**:
 > - EQL Tracker opens `eqgame.exe` exclusively with `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION` (`0x0410`).
-> - It **never** writes to game memory, **never** injects DLLs, **never** sends simulated keystrokes or mouse macros, and **never** makes external network connections.
+> - It **never** writes to game memory, **never** injects DLLs, and **never** sends simulated keystrokes or mouse macros.
+> - Optional game-data cache sync only performs polite, rate-limited HTTPS `GET` requests to `eqlegendstools.com` and `eqlwiki.com/api.php` (configurable in Settings), with zero telemetry and zero game-server traffic.
 
 ### Highlights
 
-- **Zero-Config Auto-Discovery**: Scans `eqgame.exe` PE sections and caches resolved offsets by client SHA-256 hash—no manual offset hunting required.
-- **Pre-Spawn Camping**: Queue target names (Exact or Contains) even before a named mob spawns; an optional chime alerts you the moment it appears.
-- **Per-Zone Auto-Memory**: Tracking rules are automatically saved per zone and restored whenever you return.
-- **Map Pack Support**: Automatically discovers `Default`, `Brewall`, `Good`, and other map packs in your EQ `maps/` folder.
-- **Non-Activating Overlay**: Clicking rows, toggles, or dragging the overlay keeps `eqgame.exe` focused so movement and combat are never interrupted.
+- **Zero-Config Auto-Discovery & Self-Healing**: Scans `eqgame.exe` PE sections, caches resolved offsets by client SHA-256 hash, resolves Raid/Instance canonical map names via `EQWorldData`, and validates every frame to auto-relocate if client memory shifts.
+- **Pre-Spawn Camping & Per-Zone Memory**: Queue target names (`Exact` or `Contains`, `#`/`*` prefix insensitive) before a mob spawns, get an optional chime on spawn, and persist rules per zone/instance.
+- **EPIC / Races / BiS Guide & Wiki Hover Cards**: Built-in quest & endgame BiS browser with per-class scoring (`Kunark Lv55` / `Classic Lv50`), placeholder (PH) tracking chips, `/way` & `/say` chips, and unified Live Telemetry + EQL Wiki hover cards.
+- **Map Pack Support & Anti-Crowding**: Automatically discovers `Default`, `Brewall`, `Good`, and other map packs in your EQ `maps/` folder, with smart label clustering (`×N`) and hover peek.
+- **Non-Activating Overlay**: Clicking rows, toggles, guide checkboxes, or dragging windows keeps `eqgame.exe` focused so movement and combat are never interrupted.
 
 ---
 
@@ -110,21 +112,20 @@ Look at the **status dot** next to the title in the top-left corner:
 | Icon | Feature | Action |
 | :--- | :--- | :--- |
 | 🗺️ | **Mini-Map** | Open or close the standalone real-time mini-map window |
-| ☀️ / 🌙 | **Theme** | Switch between Dark (default) and Light themes |
-| **中 / EN** | **Language** | Toggle English and Simplified Chinese UI instantly |
 | 🔔 | **Chime** | Enable or mute the sound alert when a tracked target spawns |
-| 🎚️ | **Opacity** | Open the background opacity slider (`35% – 98%`) |
 | 📌 | **Always on Top** | Keep the overlay pinned above the game window |
+| ⚙️ | **Settings** | Open the Settings window (Theme, Accent Color, Language, Opacity, Refresh & Cache Sync) |
+| ❤️ | **Donate** | Open the Support / Donate popover (can be hidden in Settings) |
 | ▲ / ▼ | **Collapse / Expand** | Fold into a compact single-line mini pill (or **double-click** the header) |
 | ✕ | **Close** | Exit EQL Tracker and flush settings & zone presets |
 
 ### Main Areas (Areas ② – ⑦)
 
-- **② Zone, Character & Vitals Card**: Displays a **Public** or **Instance** badge, current zone name, character name & level, a click-to-copy `/loc` coordinate button (with a `Copied!` toast), and live **HP / MP** bars (hover for exact numbers).
-- **③ Tracked Targets & Waiting Card**: Appears whenever you have active rules. Matched targets show live direction, distance, name, quick **Copy Loc**, and **Untrack** buttons. Unspawned rules wait neatly underneath as `Waiting: <name>` pills.
-- **④ Search, `+ Track` & Name Mode**: Instant substring filter with a quick `+ Track "<query>"` button when the list is empty, `+ Track` drawer toggle, **Display / Internal** name switch, and **Advanced Filter** button.
+- **② Zone, Character & Vitals Card**: Displays a **Public**, **Instance**, or **Raid** badge, current zone name, character name & level, a click-to-copy `/way Y, X, Z` coordinate button (with a `Copied!` toast), and live **HP / MP** bars (hover for exact numbers).
+- **③ Tracked Targets & Waiting Card**: Appears whenever you have active rules. Matched targets show live direction, distance, name, optional EPIC/Race/BiS notes underneath, Wiki link, quick **Copy `/way`**, and **Untrack** buttons. Unspawned rules wait neatly underneath as `Waiting: <name>` pills.
+- **④ Guide Linkage, Search, `+ Track` & Name Mode**: Quick buttons for **`EPIC`**, **`Races`**, and **`BiS`** (showing zone counts and `★` tracked counts), instant substring search with a quick `+ Track "<query>"` button when the list is empty, `+ Track` drawer toggle, **Display / Internal** name switch, and **Advanced Filter** button.
 - **⑤ Kind Chips & Sort Strip**: Toggle **NPC**, **Player**, **Pet**, and **Tracked**-only; sort by **Dist**, **Lv**, or **Name** (ascending/descending); and enable **Pin ★** to keep tracked targets at the top.
-- **⑥ Live Spawn List**: Tracked rows get a highlighted accent bar and filled star; colored dots indicate NPC (red), Player (blue), and Pet (green). **Click any row** to track or untrack it.
+- **⑥ Live Spawn List**: Tracked rows get a highlighted accent bar, filled star, and optional guide note; colored dots indicate NPC (red), Player (blue), and Pet (green). **Click any row** to track or untrack it, or **right-click** for `Open EQL Wiki`, `Track / Untrack`, `Copy /way`, and `Copy Name`.
 - **⑦ Footer, Re-locate & Resize**: Shows `Listed X / Total Y`, a manual **Re-locate** refresh icon, and a bottom-right drag grip for resizing.
 
 ---
@@ -165,10 +166,11 @@ Look at the **status dot** next to the title in the top-left corner:
   - **Level Range**: Filter by minimum/maximum level (`0–255`).
   - **Distance Range**: Filter by minimum/maximum 3D distance.
   - Click **Reset** to clear search and all advanced filters at once.
-- **Custom Columns & Tooltips**:
-  - Click **Lv**, **Dir**, **Dist**, or **Name** headers to sort, or click again to flip ascending/descending.
+- **Custom Columns, Hover Cards & Context Menu**:
+  - Click **Lv**, **Dist**, or **Name** headers to sort, or click again to flip ascending/descending.
   - **Drag column headers** to reorder columns and **drag dividers** to resize widths—layout changes persist automatically.
-  - Hover over any row for a detailed tooltip showing `DisplayName (InternalName)`, type, `Spawn ID`, level, `HP%`, and exact `Y, X, Z` coordinates.
+  - Hover over any row (or tracked card entry) for a unified non-activating **Live Telemetry + EQL Wiki Hover Card** showing `InternalName`, type, `Spawn ID`, level, `HP%`, exact `Y, X, Z` coordinates, tracking annotations, and cached Wiki stats/respawn/PH/notable drops (with an on-demand **Fetch Wiki** button if not yet cached).
+  - Right-click any spawn row for quick actions: **Open EQL Wiki**, **Track / Untrack**, **Copy `/way`**, and **Copy Name**.
 
 ---
 
@@ -183,7 +185,19 @@ All directions are calculated **relative to your character's current facing**, s
 
 ---
 
-## 7. Standalone Real-Time Mini-Map
+## 7. EPIC / Races / BiS Guide & EQL Wiki Hover Cards
+
+Click **`EPIC`**, **`Races`**, or **`BiS`** above the search bar to open the non-activating **EQL Quest & BiS Guide** window. Each button dynamically displays the number of entries in your current zone (plus `★N` if any are tracked).
+
+- **Auto Zone & Instance Context**: Automatically detects your current zone and defaults the instance filter to **Normal** or **Raid** (`All Zones` lets you browse across the entire world).
+- **EPIC Tab**: Filter independently across all 16 classes, check any step to add annotated tracking (`[EPIC·CLS]`), click **`+ PH: <name>`** chips to track placeholders, copy `/way` or `/say` commands in one click, or click **Route Planner** to open the external multi-class EPIC route planner (`eql-epic-atlas`).
+- **Races Tab**: Filter by the 16 EQL race unlock quests, inspect route steps, and track required NPCs or turn-in targets directly.
+- **BiS Tab**: Switch between **`Kunark Lv55`** (default, includes evergreen Classic items) and **`Classic Lv50`** scoring eras, toggle **`BiS Only`**, filter by **16 Classes** and **Slot** (supports multi-slot gear), and toggle between **`By Mob`** and **`By Item`** views.
+- **Local Wiki Cache & On-Demand Fetch**: When **Background cache sync** is enabled in Settings, EQL Tracker politely warms local GZip caches in the background (prioritizing your current zone and endgame zones) and lets you manually sync or clear caches at any time.
+
+---
+
+## 8. Standalone Real-Time Mini-Map
 
 Click the 🗺️ icon in the header—or right-click the system tray icon and choose **Toggle Mini-Map**—to open the standalone mini-map window.
 
@@ -191,9 +205,13 @@ Click the 🗺️ icon in the header—or right-click the system tray icon and c
 
 ### Automatic Map Pack Discovery (Area ①)
 
-EQL Tracker reads `<GameDir>\maps\` automatically:
+EQL Tracker resolves both standard zones and Raid/Group instances (`EQWorldData` + multi-candidate fallback) and reads `<GameDir>\maps\` automatically:
 - Base zone files (`<zone>.txt`, `_1.txt`, `_2.txt`, `_3.txt`) appear as **`Default`**.
 - Installed packs such as **`Brewall`** or **`Good`** in subfolders (`maps\Brewall\`) appear in the pack dropdown automatically, falling back to `Default` if a zone file is missing.
+
+### Anti-Crowding Label Modes & Hover Peek
+
+In **Settings**, you can choose how tracked target labels render on the mini-map (`Smart Cluster`, `Nearest Only`, or `Compact All`) and adjust label font size (`8.5 – 12`). In `Smart Cluster`, nearby identically named targets collapse into a single `×N` badge with 8-slot collision avoidance, while hovering any dot shows an instant **Hover Peek** card.
 
 ### Map Legend & Controls
 
@@ -214,26 +232,30 @@ EQL Tracker reads `<GameDir>\maps\` automatically:
 
 ---
 
-## 8. Overlay Ergonomics, Themes, Multi-Client & System Tray
+## 9. Overlay Ergonomics, Settings, Multi-Client & System Tray
 
 ![Dark Theme, Light Theme and Collapsed Mini Pill](images/themes-and-minibar-en.png)
 
-- **Non-Activating Focus**: Clicking buttons, rows, or dragging the overlay never steals focus from `eqgame.exe`. Focus activates only when clicking inside a text box or dropdown, and pressing <kbd>Enter</kbd> or <kbd>Esc</kbd> returns focus to the game.
-- **Collapsed Mini Pill & Adaptive Polling**: Double-click the header (or click ▲) to fold into a compact single-line pill showing your zone and nearest tracked target. When collapsed with no tracked targets, polling automatically pauses to save CPU.
-- **Themes & Opacity**: Switch between **Dark** and **Light** palettes and adjust opacity from `35%` to `98%`.
+- **Non-Activating Focus**: Clicking buttons, rows, or dragging any overlay window never steals focus from `eqgame.exe`. Focus activates only when clicking inside a text box or dropdown, and pressing <kbd>Enter</kbd> or <kbd>Esc</kbd> returns focus to the game.
+- **Collapsed Mini Pill & Adaptive Polling**: Double-click the header (or click ▲) to fold into a compact single-line pill showing your zone and nearest tracked target. When collapsed with no tracked targets (with **Pause when collapsed** enabled), polling automatically pauses to save CPU.
+- **Unified Settings Window (⚙️)**:
+  - **Appearance**: Switch between **Dark** and **Light** themes, pick from **8 accent presets** or enter a custom `#RRGGBB` hex color, adjust background opacity (`35% – 98%`), toggle **English / 简体中文**, and show/hide the Donate button.
+  - **Connection, Memory & Refresh**: View current PID/build/offset source, trigger **Re-locate Memory**, configure **Adaptive refresh**, **Pause when collapsed**, and mini-map label mode/font size.
+  - **Local Cache & Wiki Sync**: Toggle **Background cache sync**, view cache size & counts, or manually run **Full Sync**, **Current Zone**, **EPIC Only**, **Races Only**, **BiS Only**, **Wiki Details**, **Cancel**, or **Clear Cache**.
 - **Multi-Client Switcher**: When multiple `eqgame.exe` instances are running, a **PID dropdown** appears in the header so you can switch clients cleanly.
 - **System Tray Menu**: Double-click the tray icon to show/hide the overlay, or right-click for **Show / Hide**, **Toggle Mini-Map**, **Toggle Light / Dark**, **Re-locate Memory**, **Reset Window Position**, and **Exit**.
 
 ---
 
-## 9. Configuration Files & Backup
+## 10. Configuration Files & Backup
 
 All user data is stored under:
 
 ```text
 %LOCALAPPDATA%\EQL_Tracker\
-├── settings.json       # Language, theme, opacity, window geometry, column layout, and ZoneTrackPresets
+├── settings.json       # Language, theme, accent, opacity, window geometry, column layout, and ZoneTrackPresets
 ├── offsets-cache.json  # Auto-located memory offsets keyed by eqgame.exe SHA-256
+├── cache/              # Optional GZip-compressed EPIC, Race, Zone Index, BiS (zones/*.json.gz), and Wiki cache
 └── error.log           # Unhandled exception log (created only if an error occurs)
 ```
 
@@ -242,7 +264,7 @@ All user data is stored under:
 
 ---
 
-## 10. Troubleshooting & FAQ
+## 11. Troubleshooting & FAQ
 
 1. **"Administrator Permission Needed" appears?**
    - `eqgame.exe` is running elevated. Click **Relaunch as Admin** on the status card (still strictly read-only).

@@ -455,6 +455,203 @@ public sealed class AuditRegressionTests
         Assert.Equal("befallen", lastSnap.CanonicalZoneKey);
     }
 
+    [Fact]
+    public void PeImage_FindRipLeaXrefs_HandlesBoundaryOffsetsAndMultipleMatches()
+    {
+        const int textVa = 0x1000;
+        const int targetRva = 0x10000 + 0x20;
+        byte[] text = new byte[0x40];
+
+        // Match at offset 0
+        text[0] = 0x48; text[1] = 0x8D; text[2] = 0x05;
+        BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(3, 4), targetRva - (textVa + 0 + 7));
+
+        // Match at offset 10 with 0x4C prefix
+        text[10] = 0x4C; text[11] = 0x8D; text[12] = 0x15;
+        BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(13, 4), targetRva - (textVa + 10 + 7));
+
+        // Match at exact tail text.Length - 7
+        int tailIdx = text.Length - 7;
+        text[tailIdx] = 0x48; text[tailIdx + 1] = 0x8D; text[tailIdx + 2] = 0x0D;
+        BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(tailIdx + 3, 4), targetRva - (textVa + tailIdx + 7));
+
+        var pe = PeImage.Parse(BuildSyntheticPe(text, new byte[0x100], new byte[0x100]));
+        var xrefs = pe.FindRipLeaXrefs(targetRva);
+        Assert.Equal([0, 10, tailIdx], xrefs);
+    }
+
+    [Fact]
+    public void SnapshotReader_RepeatedReadsReuseCachedNames_AndInvalidateOnByteMutation()
+    {
+        const ulong modBase = 0x140000000;
+        const ulong playerAddr = 0x20000000;
+        const ulong mobAddr = 0x20001000;
+
+        byte[] data = new byte[0x300];
+        BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(0x100, 8), playerAddr);
+        Encoding.ASCII.GetBytes("Befallen\0", data.AsSpan(0x280));
+
+        byte[] MakeActorBuf(ulong prev, ulong next, string intName, string dispName, uint spawnId)
+        {
+            byte[] buf = new byte[0x700];
+            BinaryPrimitives.WriteUInt64LittleEndian(buf.AsSpan(MemoryOffsets.SpawnPrev, 8), prev);
+            BinaryPrimitives.WriteUInt64LittleEndian(buf.AsSpan(MemoryOffsets.SpawnNext, 8), next);
+            Encoding.ASCII.GetBytes(intName, buf.AsSpan(MemoryOffsets.SpawnInternal));
+            Encoding.ASCII.GetBytes(dispName, buf.AsSpan(MemoryOffsets.SpawnDisplay));
+            buf[MemoryOffsets.SpawnMarker] = 1;
+            BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(MemoryOffsets.SpawnId, 4), spawnId);
+            return buf;
+        }
+
+        byte[] playerBuf = new byte[0x700];
+        BinaryPrimitives.WriteUInt64LittleEndian(playerBuf.AsSpan(MemoryOffsets.SpawnNext, 8), mobAddr);
+        Encoding.ASCII.GetBytes("Me", playerBuf.AsSpan(MemoryOffsets.SpawnInternal));
+        Encoding.ASCII.GetBytes("Me", playerBuf.AsSpan(MemoryOffsets.SpawnDisplay));
+        BinaryPrimitives.WriteUInt32LittleEndian(playerBuf.AsSpan(MemoryOffsets.SpawnId, 4), 1);
+
+        var mem = new FakeMemorySource();
+        mem.Map(modBase, data);
+        mem.Map(playerAddr, playerBuf);
+        mem.Map(mobAddr, MakeActorBuf(playerAddr, 0, "a_skeleton00", "a skeleton", 777));
+
+        var offsets = new MemoryOffsets
+        {
+            SchemaVersion = MemoryOffsets.CurrentSchemaVersion,
+            Build = new ClientBuildIdentity(100, 0, "snapcache"),
+            OffPlayer = 0x100,
+            OffZone = 0x280,
+        };
+
+        var w1 = SnapshotReader.TryReadWorld(mem, modBase, offsets);
+        var w2 = SnapshotReader.TryReadWorld(mem, modBase, offsets);
+        Assert.NotNull(w1);
+        Assert.NotNull(w2);
+        Assert.Same(w1.Actors[0].DisplayName, w2.Actors[0].DisplayName);
+        Assert.Same(w1.Actors[0].InternalName, w2.Actors[0].InternalName);
+
+        // Mutate name bytes on the exact same SpawnId -> cache must invalidate immediately
+        mem.Map(mobAddr, MakeActorBuf(playerAddr, 0, "a_ghoul00", "a ghoul", 777));
+        var w3 = SnapshotReader.TryReadWorld(mem, modBase, offsets);
+        Assert.NotNull(w3);
+        Assert.Equal("a ghoul", w3.Actors[0].DisplayName);
+        Assert.Equal("a_ghoul00", w3.Actors[0].InternalName);
+    }
+
+    [Fact]
+    public async Task EqlWikiClient_FetchSummariesBatchAsync_SplitsLongTitlesIntoBoundedUrls()
+    {
+        var requestedUrls = new List<string>();
+        using var handler = new StubHttpHandler((req, _) =>
+        {
+            requestedUrls.Add(req.RequestUri!.ToString());
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"query":{"pages":[]}}""", Encoding.UTF8, "application/json"),
+            });
+        });
+        using var http = new HttpClient(handler);
+
+        var titles = Enumerable.Range(0, 15)
+            .Select(i => $"Very_Long_EverQuest_Entity_Title_Number_{i:D2}_" + new string('X', 140))
+            .ToArray();
+
+        await EqlWikiClient.FetchSummariesBatchAsync(http, titles, CancellationToken.None);
+
+        Assert.True(requestedUrls.Count >= 2);
+        Assert.All(requestedUrls, url => Assert.True(url.Length < 2000, $"URL too long: {url.Length}"));
+    }
+
+    [Fact]
+    public async Task GameDataCacheStore_ConcurrentLoadAndClear_IsSafe()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"eql_conc_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            var store = new GameDataCacheStore(tmp);
+            store.SaveZoneBis("sebilis", [
+                new BisItemInfo("Sebilis Blade", "sebilis-blade", BisCategory.Weapon, 1, "PRIMARY", ["WAR"], "MAGIC",
+                    ["Slot: PRIMARY", "DMG: 30", "Atk Delay: 25"], "", "Trakanon", "Old Sebilis", "sebilis",
+                    DropInstanceType.Raid, "Sebilis Blade", "Trakanon", ExpansionEra.Kunark),
+            ], [], flushManifestImmediately: true);
+
+            var t1 = Task.Run(() =>
+            {
+                for (int i = 0; i < 10; i++)
+                    store.LoadFromDisk();
+            });
+            var t2 = Task.Run(() =>
+            {
+                for (int i = 0; i < 10; i++)
+                    store.ClearAll();
+            });
+            await Task.WhenAll(t1, t2);
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task GameDataSyncService_PrioritizeZone_WakesIdleBackgroundWarmupImmediately()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"eql_wake_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            var store = new GameDataCacheStore(tmp);
+            store.SaveEpics([
+                new EpicStepTarget("WAR-1", "WAR", "Warrior", "Befallen", "befallen", false, 1, "Mob", QuestTargetKind.Kill, [], "Kill", "", "", [], null, []),
+            ]);
+            store.SaveRaces([
+                new RaceQuestTarget("RACE-1", "dwarf", "Dwarf", "North Kaladim", "kaladimb", false, "NPC", QuestTargetKind.Talk, "Talk", "", "", null, []),
+            ]);
+            store.SaveZoneIndex([
+                new ZoneIndexEntry("Chardok", "chardok", "chardok", false, ExpansionEra.Kunark, 55),
+            ]);
+
+            bool returnSuccess = false;
+            var firstAttemptDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondAttemptDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                string url = req.RequestUri?.ToString() ?? string.Empty;
+                if (url.Contains("/zones/chardok/", StringComparison.Ordinal))
+                {
+                    if (!Volatile.Read(ref returnSuccess))
+                    {
+                        firstAttemptDone.TrySetResult();
+                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+                    }
+                    secondAttemptDone.TrySetResult();
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("<html></html>", Encoding.UTF8, "text/html"),
+                    });
+                }
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"eqldrops":{"rows":[]}}""", Encoding.UTF8, "application/json"),
+                });
+            });
+
+            using var svc = new GameDataSyncService(store, handler);
+            svc.SetBackgroundWarmupEnabled(true);
+            await firstAttemptDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // Allow loop to pass the 650ms post-step delay and enter the 30s backoff idle wait
+            await Task.Delay(900);
+
+            Volatile.Write(ref returnSuccess, true);
+            svc.PrioritizeZone(new ZoneIdentity("chardok", "chardok", "Chardok", "chardok", "Chardok", ZoneInstanceMode.Normal, "chardok"));
+            await secondAttemptDone.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
     private sealed class StubHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

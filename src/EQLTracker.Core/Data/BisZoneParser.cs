@@ -49,13 +49,6 @@ public static partial class BisZoneParser
     [GeneratedRegex(@"\s+")]
     private static partial Regex MultiSpaceRegex();
 
-    private static readonly string[] KnownSlots =
-    [
-        "PRIMARY", "SECONDARY", "RANGE", "AMMO", "HEAD", "FACE", "EAR", "NECK",
-        "SHOULDERS", "ARMS", "BACK", "WRIST", "HANDS", "FINGER", "CHEST", "WAIST",
-        "LEGS", "FEET", "CHARM",
-    ];
-
     public static IReadOnlyList<ZoneIndexEntry> ParseZoneIndex(string html)
     {
         if (string.IsNullOrWhiteSpace(html))
@@ -398,11 +391,13 @@ public static partial class BisZoneParser
             if (line.StartsWith("Slot:", StringComparison.OrdinalIgnoreCase))
             {
                 string rest = line[5..].Trim();
-                foreach (string slot in KnownSlots)
+                foreach (string slot in BisRankingEngine.KnownSlotNames)
                 {
                     if (rest.Contains(slot, StringComparison.OrdinalIgnoreCase))
                         return slot;
                 }
+                if (rest.Contains("SHOULDER", StringComparison.OrdinalIgnoreCase))
+                    return "SHOULDERS";
                 return rest;
             }
         }
@@ -418,7 +413,14 @@ public static partial class BisZoneParser
                 string rest = line[6..].Trim();
                 if (rest.Equals("ALL", StringComparison.OrdinalIgnoreCase))
                     return ["ALL"];
-                return rest.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                var tokens = rest.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                int exceptIdx = Array.FindIndex(tokens, t => t.Equals("except", StringComparison.OrdinalIgnoreCase));
+                if (exceptIdx >= 0)
+                {
+                    var excluded = new HashSet<string>(tokens.Skip(exceptIdx + 1), StringComparer.OrdinalIgnoreCase);
+                    return BisRankingEngine.AllClassCodes.Where(c => !excluded.Contains(c)).ToArray();
+                }
+                return tokens;
             }
         }
         return [];

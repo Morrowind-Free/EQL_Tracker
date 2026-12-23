@@ -86,6 +86,8 @@ public sealed record AppSettings
     public double? DonateWindowTop { get; init; }
 
     public IReadOnlyList<string>? GuideSelectedClasses { get; init; }
+    public IReadOnlyList<string>? GuideEpicSelectedClasses { get; init; }
+    public IReadOnlyList<string>? GuideBisSelectedClasses { get; init; }
     public IReadOnlyList<string>? GuideSelectedRaces { get; init; }
 
     public IReadOnlyList<string> ColumnOrder { get; init; } = DefaultColumnOrder;
@@ -144,6 +146,8 @@ public sealed record AppSettings
         DonateWindowLeft = DonateWindowLeft is double dl && double.IsFinite(dl) ? dl : null,
         DonateWindowTop = DonateWindowTop is double dt && double.IsFinite(dt) ? dt : null,
         GuideSelectedClasses = NormalizeFilterList(GuideSelectedClasses),
+        GuideEpicSelectedClasses = NormalizeFilterList(GuideEpicSelectedClasses),
+        GuideBisSelectedClasses = NormalizeFilterList(GuideBisSelectedClasses),
         GuideSelectedRaces = NormalizeFilterList(GuideSelectedRaces),
         ColumnOrder = NormalizeColumnOrder(ColumnOrder),
         ColumnWidths = NormalizeColumnWidths(ColumnWidths),

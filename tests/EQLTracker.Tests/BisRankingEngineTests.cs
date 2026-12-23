@@ -101,4 +101,96 @@ public sealed class BisRankingEngineTests
         var both = BisRankingEngine.RankForEra([stale, upper], BisEraMode.Kunark55);
         Assert.Equal([1, 2], both.Select(b => b.GlobalSlotRank).OrderBy(x => x).ToArray());
     }
+
+    [Fact]
+    public void ScoreItem_ParsesPlusPrefixedAc_AndDownweightsLowFocusAndVisionWorn()
+    {
+        var kunarkPlate = MakeItem("Cobalt Breastplate", "CHEST", "sebilis", ExpansionEra.Kunark, DropInstanceType.Raid,
+            "Slot: CHEST", "AC: +45", "HP: +55", "STR: +12", "STA: +12");
+        var plainNoAc = MakeItem("No AC", "CHEST", "sebilis", ExpansionEra.Kunark, DropInstanceType.Raid,
+            "Slot: CHEST", "HP: +55", "STR: +12", "STA: +12");
+        Assert.Equal(Math.Round(45 * 1.4, 1), Math.Round(BisRankingEngine.ScoreItem(kunarkPlate) - BisRankingEngine.ScoreItem(plainNoAc), 1));
+
+        var baseArmor = MakeItem("Base Helm", "HEAD", "befallen", ExpansionEra.Classic, DropInstanceType.Normal, "Slot: HEAD", "AC: 5");
+        var lowFocus = MakeItem("Low Focus Helm", "HEAD", "befallen", ExpansionEra.Classic, DropInstanceType.Normal, "Slot: HEAD", "AC: 5", "Focus Effect: Mana Preservation I");
+        var visionWorn = MakeItem("Vision Mask", "HEAD", "befallen", ExpansionEra.Classic, DropInstanceType.Normal, "Slot: HEAD", "AC: 5", "Worn Effect: See Invisible");
+
+        Assert.Equal(3.0, Math.Round(BisRankingEngine.ScoreItem(lowFocus) - BisRankingEngine.ScoreItem(baseArmor), 1));
+        Assert.Equal(4.0, Math.Round(BisRankingEngine.ScoreItem(visionWorn) - BisRankingEngine.ScoreItem(baseArmor), 1));
+    }
+
+    [Fact]
+    public void RankForEra_PerClassUnifiedCompetition_PrunesLowLevelClassGearAndTracksBisClasses()
+    {
+        var endgamePlateHelm = MakeItem("Crown of Rile", "HEAD", "veeshan", ExpansionEra.Kunark, DropInstanceType.Raid,
+            "Slot: HEAD", "AC: +16", "HP: +75", "MANA: +75", "STR: +20", "INT: +20", "WIS: +20")
+            with { Classes = ["ALL"] };
+        var cobaltHelm = MakeItem("Cobalt Helm", "HEAD", "sebilis", ExpansionEra.Kunark, DropInstanceType.Raid,
+            "Slot: HEAD", "AC: +35", "HP: +40", "STR: +10", "STA: +10")
+            with { Classes = ["WAR", "PAL", "SHD"] };
+        var lowShdHelm = MakeItem("Wicked Sallet", "HEAD", "blackburrow", ExpansionEra.Classic, DropInstanceType.Normal,
+            "Slot: HEAD", "AC: 10", "STR: 3", "STA: 3", "INT: 2", "Focus Effect: Mana Preservation I")
+            with { Classes = ["SHD"] };
+        var casterAllHelm = MakeItem("Caster Tiara", "HEAD", "chardok", ExpansionEra.Kunark, DropInstanceType.Normal,
+            "Slot: HEAD", "AC: +6", "MANA: +125", "INT: +15", "Focus Effect: Improved Damage III")
+            with { Classes = ["ALL"] };
+        var allExceptCasters = MakeItem("Melee Bracer", "WRIST", "karnor", ExpansionEra.Kunark, DropInstanceType.Normal,
+            "Slot: WRIST", "AC: +18", "HP: +60", "STR: +12")
+            with { Classes = ["ALL", "except", "NEC", "WIZ", "MAG", "ENC"] };
+
+        var ranked = BisRankingEngine.RankForEra(
+            [endgamePlateHelm, cobaltHelm, lowShdHelm, casterAllHelm, allExceptCasters],
+            BisEraMode.Kunark55);
+
+        var lowShd = Assert.Single(ranked, i => i.ItemName == "Wicked Sallet");
+        Assert.False(lowShd.IsEndgameBiS);
+
+        var casterTiara = Assert.Single(ranked, i => i.ItemName == "Caster Tiara");
+        Assert.True(casterTiara.IsEndgameBiS);
+        Assert.NotNull(casterTiara.BisClasses);
+        Assert.Contains("WIZ", casterTiara.BisClasses);
+        Assert.DoesNotContain("WAR", casterTiara.BisClasses);
+
+        var meleeBracer = Assert.Single(ranked, i => i.ItemName == "Melee Bracer");
+        Assert.True(meleeBracer.IsEndgameBiS);
+        Assert.NotNull(meleeBracer.BisClasses);
+        Assert.DoesNotContain("WIZ", meleeBracer.BisClasses);
+        Assert.DoesNotContain("NEC", meleeBracer.BisClasses);
+    }
+
+    [Fact]
+    public void ScoreItemForClass_IsCaseInsensitive_AndHandlesBardResonance()
+    {
+        var item = MakeItem("Lute of Mist", "SECONDARY", "karnor", ExpansionEra.Kunark, DropInstanceType.Normal,
+            "Slot: SECONDARY", "WIS: +10", "INT: +10", "CHA: +12", "Worn Effect: Resonance: 15")
+            with { Classes = ["PAL", "SHD", "ENC", "BRD"] };
+
+        Assert.Equal(BisRankingEngine.ScoreItemForClass(item, "PAL"), BisRankingEngine.ScoreItemForClass(item, "pal"));
+        Assert.Equal(BisRankingEngine.ScoreItemForClass(item, "SHD"), BisRankingEngine.ScoreItemForClass(item, "shd"));
+        Assert.Equal(BisRankingEngine.ScoreItemForClass(item, "ENC"), BisRankingEngine.ScoreItemForClass(item, "enc"));
+        Assert.Equal(BisRankingEngine.ScoreItemForClass(item, "BRD"), BisRankingEngine.ScoreItemForClass(item, "brd"));
+
+        double brdScore = BisRankingEngine.ScoreItemForClass(item, "brd");
+        double encScore = BisRankingEngine.ScoreItemForClass(item, "enc");
+        // Bard gets Resonance 15 * 4 = 60 worn bonus while Enchanter gets 0 for Resonance
+        Assert.True(brdScore > encScore);
+    }
+
+    [Fact]
+    public void RankForEra_MultiSlotItem_ExtractsAllSlotsAndCompetesInEachBucket()
+    {
+        var dualSword = MakeItem("Dual Wield Blade", "PRIMARY", "sebilis", ExpansionEra.Kunark, DropInstanceType.Normal,
+            "Slot: PRIMARY SECONDARY", "DMG: 30", "Atk Delay: 25", "STR: +10");
+        var strongerPrimary = MakeItem("Two-Hander King", "PRIMARY", "veeshan", ExpansionEra.Kunark, DropInstanceType.Raid,
+            "Slot: PRIMARY", "DMG: 45", "Atk Delay: 30", "STR: +20");
+
+        var slots = BisRankingEngine.ExtractEquippableSlots(dualSword);
+        Assert.Equal(["PRIMARY", "SECONDARY"], slots);
+
+        var ranked = BisRankingEngine.RankForEra([dualSword, strongerPrimary], BisEraMode.Kunark55);
+        var dualRanked = Assert.Single(ranked, x => x.ItemName == "Dual Wield Blade");
+        // Rank 2 in PRIMARY, Rank 1 in SECONDARY -> best rank is 1
+        Assert.Equal(1, dualRanked.GlobalSlotRank);
+        Assert.True(dualRanked.IsEndgameBiS);
+    }
 }

@@ -55,18 +55,6 @@ public static class Strings
         };
     }
 
-    public static string RowTooltip(SpawnRow row, string lang)
-    {
-        bool en = IsEnglish(lang);
-        string kind = KindLabel(row.Kind, lang);
-        string hpPart = row.HpPercent is int hp
-            ? (en ? $"  HP: {hp}%" : $"  血量: {hp}%")
-            : string.Empty;
-        return en
-            ? $"{row.DisplayName} ({row.InternalName})\nType: {kind}  ID: {row.SpawnId}  Lv{row.Level}{hpPart}\nLoc: {row.Y:F2}, {row.X:F2}, {row.Z:F2}"
-            : $"{row.DisplayName} ({row.InternalName})\n类型: {kind}  ID: {row.SpawnId}  Lv{row.Level}{hpPart}\n坐标: {row.Y:F2}, {row.X:F2}, {row.Z:F2}";
-    }
-
     public static (string Title, string Body) StatusText(TrackerConnectionState state, string lang)
     {
         var (titleKey, bodyKey) = state switch
@@ -143,10 +131,7 @@ public static class Strings
             "TrayResetPos" => en ? "Reset Window Position" : "重置窗口位置",
             "TrayExit" => en ? "Exit" : "退出",
             // Tooltips
-            "TipTheme" => en ? "Switch Light / Dark theme" : "切换浅色 / 深色主题",
-            "TipLanguage" => en ? "Switch language (EN / 中)" : "切换语言 (中 / EN)",
             "TipSound" => en ? "Toggle presence chime" : "提示音开关",
-            "TipOpacity" => en ? "Background opacity" : "背景透明度",
             "TipPin" => en ? "Toggle always on top" : "窗口置顶开关",
             "TipCollapse" => en ? "Collapse / Expand mini bar" : "收起 / 展开迷你栏",
             "TipClose" => en ? "Close EQL Tracker" : "退出程序",
@@ -198,7 +183,7 @@ public static class Strings
             "QuickTrackFmt" => en ? "+ Track \"{0}\"" : "+ 跟踪 \"{0}\"",
             "TipSearchQuickTrack" => en
                 ? "Add search text to tracked targets"
-                : "将当前搜索词加入等待跟踪（按当前匹配模式）",
+                : "将当前搜索词加入等待跟踪（包含匹配）",
             "WaitingCollapsedFmt" => en ? "Waiting ({0})" : "等待刷新 ({0})",
             "FooterCountFmt" => en ? "Listed {0} / {1}" : "在列 {0} / 总计 {1}",
             // Guide, Settings, Wiki, Donate
@@ -223,9 +208,7 @@ public static class Strings
             "SecConnectionPerf" => en ? "Connection, Memory & Refresh" : "游戏连接与性能",
             "TipSettings" => en ? "Settings, themes, memory & cache" : "设置、主题色、内存定位与缓存管理",
             "TipDonate" => en ? "Support & Donate" : "支持与捐赠",
-            "DonateComingSoon" => en ? "This feature is under development. Stay tuned!" : "该功能开发中，敬请期待",
             "TipCloseWindow" => en ? "Close window" : "关闭窗口",
-            "TipOpenWiki" => en ? "Open in EQL Wiki" : "在 EQL Wiki 中打开",
             "SettingsTitle" => en ? "Settings" : "设置",
             "SecAppearance" => en ? "Appearance" : "外观与显示",
             "LblTheme" => en ? "Theme" : "主题",
@@ -236,7 +219,6 @@ public static class Strings
             "LblCustomHex" => en ? "Custom HEX" : "自定义 HEX",
             "BtnApply" => en ? "Apply" : "应用",
             "ChkShowDonate" => en ? "Show Donate button in header" : "在顶栏显示捐赠按钮",
-            "SecMiniMap" => en ? "Mini-Map & Refresh" : "小地图与刷新",
             "LblMapLabelMode" => en ? "Label mode" : "标签模式",
             "MapModeSmart" => en ? "Smart Cluster" : "智能防重叠",
             "MapModeNearest" => en ? "Nearest Only" : "同名仅标最近",
@@ -244,7 +226,6 @@ public static class Strings
             "LblMapFontSize" => en ? "Map label font size" : "小地图标签字号",
             "ChkPauseCollapsed" => en ? "Pause when collapsed" : "收起时暂停刷新",
             "ChkAdaptiveRefresh" => en ? "Adaptive refresh" : "自适应刷新率",
-            "SecMemory" => en ? "Game Connection & Memory" : "游戏连接与内存定位",
             "MemoryConnectedFmt" => en ? "Connected · PID {0} · Build {1} ({2})" : "已连接 · PID {0} · Build {1} ({2})",
             "SecCache" => en ? "Local Cache & Wiki Sync" : "本地缓存与 Wiki 同步",
             "ChkBackgroundCache" => en ? "Background cache sync" : "后台静默缓存",
@@ -301,6 +282,12 @@ public static class Strings
             "QuestKindTalk" => en ? "Talk" : "对话",
             "QuestKindGather" => en ? "Gather" : "采集",
             "QuestKindCombine" => en ? "Combine" : "合成",
+            "EpicStepTitleFmt" => en ? "Step #{0} · {1}" : "步骤 #{0} · {1}",
+            "EpicNoteOnlyBadge" => en ? "Guide" : "仅提示",
+            "BtnEpicAtlas" => en ? "Route Planner" : "路线规划",
+            "TipEpicAtlas" => en
+                ? "Multi-class EPIC optimal route online planner\nhttps://morrowind-free.github.io/eql-epic-atlas/"
+                : "多职业联跑 EPIC 自动最优路线在线规划器\nhttps://morrowind-free.github.io/eql-epic-atlas/",
             "WikiOpenBtn" => "Wiki ↗",
             "HoverDropsFrom" => en ? "Drops From" : "掉落来源",
             "HoverNotableDrops" => en ? "Notable Drops" : "主要掉落",

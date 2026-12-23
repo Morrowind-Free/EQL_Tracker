@@ -28,6 +28,8 @@ public sealed class SettingsAndCacheTests
                 BisEra = "classic50",
                 BisOnlyGlobalTop = false,
                 GuideSelectedClasses = ["BRD", "ROG", "rog", " "],
+                GuideEpicSelectedClasses = ["ROG", "WAR"],
+                GuideBisSelectedClasses = ["ENC", "CLR", "clr"],
                 GuideSelectedRaces = ["dark-elf", "iksar"],
                 WindowWidth = 600,
                 WindowHeight = 700,
@@ -51,6 +53,8 @@ public sealed class SettingsAndCacheTests
             Assert.Equal("classic50", loaded.BisEra);
             Assert.False(loaded.BisOnlyGlobalTop);
             Assert.Equal(["BRD", "ROG"], loaded.GuideSelectedClasses);
+            Assert.Equal(["ROG", "WAR"], loaded.GuideEpicSelectedClasses);
+            Assert.Equal(["ENC", "CLR"], loaded.GuideBisSelectedClasses);
             Assert.Equal(["dark-elf", "iksar"], loaded.GuideSelectedRaces);
             Assert.True(loaded.ShowPet);
             Assert.False(loaded.ShowPlayer);

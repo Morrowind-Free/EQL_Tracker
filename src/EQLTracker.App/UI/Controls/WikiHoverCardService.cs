@@ -15,6 +15,8 @@ namespace EQLTracker.App.UI.Controls;
 
 public static class WikiLauncher
 {
+    public const string EpicAtlasUrl = "https://morrowind-free.github.io/eql-epic-atlas/";
+
     public static void OpenTitle(string? titleOrSearch)
     {
         if (string.IsNullOrWhiteSpace(titleOrSearch)) return;
@@ -25,9 +27,31 @@ public static class WikiLauncher
     public static void OpenUrl(string? url)
     {
         if (!EqlWikiClient.IsAllowedWikiUrl(url)) return;
+        LaunchShellUrl(url!);
+    }
+
+    public static bool IsAllowedExternalToolUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return false;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        return uri.Scheme == Uri.UriSchemeHttps &&
+               uri.IsDefaultPort &&
+               string.IsNullOrEmpty(uri.UserInfo) &&
+               string.Equals(uri.Host, "morrowind-free.github.io", StringComparison.OrdinalIgnoreCase) &&
+               uri.AbsolutePath.StartsWith("/eql-epic-atlas/", StringComparison.Ordinal);
+    }
+
+    public static void OpenEpicAtlas()
+    {
+        if (!IsAllowedExternalToolUrl(EpicAtlasUrl)) return;
+        LaunchShellUrl(EpicAtlasUrl);
+    }
+
+    private static void LaunchShellUrl(string url)
+    {
         try
         {
-            Process.Start(new ProcessStartInfo(url!) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         }
         catch
         {
@@ -133,6 +157,7 @@ public sealed class WikiHoverCardService : IDisposable
                 CancelActiveFetch();
                 _pending = null;
                 _popup.IsOpen = false;
+                _popup.PlacementTarget = null;
             }
         };
 
@@ -215,6 +240,7 @@ public sealed class WikiHoverCardService : IDisposable
         _pending = null;
         _pointerInsideCard = false;
         _popup.IsOpen = false;
+        _popup.PlacementTarget = null;
     }
 
     private void CancelActiveFetch()
@@ -223,8 +249,8 @@ public sealed class WikiHoverCardService : IDisposable
         _fetchCts = null;
         if (old is not null)
         {
-            old.Cancel();
-            old.Dispose();
+            try { old.Cancel(); }
+            catch (ObjectDisposedException) { }
         }
     }
 
@@ -240,6 +266,7 @@ public sealed class WikiHoverCardService : IDisposable
         if (_disposed || _pending is null) return;
         var req = _pending;
         if (!req.Anchor.IsVisible || !req.Anchor.IsMouseOver) return;
+        if (PresentationSource.FromVisual(req.Anchor) is null) return;
         if (!ReferenceEquals(req.Anchor.DataContext, req.ExpectedDataContext))
             return;
         // Guard against recycled virtualized ListViewItem rows showing a stale spawn
@@ -512,12 +539,13 @@ public sealed class WikiHoverCardService : IDisposable
             {
                 if (_disposed || fetchBtn is null || !fetchBtn.IsEnabled) return;
                 CancellationTokenSource? cts = null;
+                CancellationToken ct = CancellationToken.None;
                 try
                 {
                     CancelActiveFetch();
                     cts = new CancellationTokenSource();
                     _fetchCts = cts;
-                    var ct = cts.Token;
+                    ct = cts.Token;
                     fetchBtn.IsEnabled = false;
                     statusText.Text = Strings.Get("BtnSyncingShort", _language);
 
@@ -538,17 +566,17 @@ public sealed class WikiHoverCardService : IDisposable
                         }
                     });
                 }
-                catch (OperationCanceledException) when (cts is not null && cts.IsCancellationRequested)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     // Cancelled because hover target changed or popup closed
                 }
                 catch (Exception ex)
                 {
                     Program.WriteErrorLog(ex);
-                    if (_disposed || (cts is not null && cts.IsCancellationRequested)) return;
+                    if (_disposed || ct.IsCancellationRequested) return;
                     _ = _cardBorder.Dispatcher.BeginInvoke(() =>
                     {
-                        if (_disposed || (cts is not null && cts.IsCancellationRequested) || !_popup.IsOpen || !ReferenceEquals(_pending, req))
+                        if (_disposed || ct.IsCancellationRequested || !_popup.IsOpen || !ReferenceEquals(_pending, req))
                             return;
                         statusText.Text = Strings.Get("SyncError", _language);
                         fetchBtn.IsEnabled = true;
@@ -631,5 +659,6 @@ public sealed class WikiHoverCardService : IDisposable
         _closeTimer.Stop();
         CancelActiveFetch();
         _popup.IsOpen = false;
+        _popup.PlacementTarget = null;
     }
 }

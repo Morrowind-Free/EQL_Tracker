@@ -101,6 +101,16 @@ public partial class MainWindow : Window
     private string _lastAppliedAccent = string.Empty;
     private double _lastAppliedOpacity = double.NaN;
     private string _lastPrioritizedZoneKey = string.Empty;
+    private string _lastCharName = string.Empty;
+    private int _lastCharLevel = int.MinValue;
+    private int _lastTrackedHeaderHits = int.MinValue;
+    private int _lastTrackedHeaderMissing = int.MinValue;
+    private string _lastTrackedHeaderLang = string.Empty;
+    private int _lastFooterListed = int.MinValue;
+    private int _lastFooterTotal = int.MinValue;
+    private string _lastFooterLang = string.Empty;
+    private (double? Ratio, int Cur, int Max, double Width) _hpBarMemo = (null, int.MinValue, int.MinValue, -1);
+    private (double? Ratio, int Cur, int Max, double Width) _mpBarMemo = (null, int.MinValue, int.MinValue, -1);
 
     public MainWindow(SettingsStore settingsStore, AppSettings settings, bool smokeTestMode = false)
     {
@@ -203,6 +213,8 @@ public partial class MainWindow : Window
                 BisEra = updated.BisEra,
                 BisOnlyGlobalTop = updated.BisOnlyGlobalTop,
                 GuideSelectedClasses = updated.GuideSelectedClasses,
+                GuideEpicSelectedClasses = updated.GuideEpicSelectedClasses,
+                GuideBisSelectedClasses = updated.GuideBisSelectedClasses,
                 GuideSelectedRaces = updated.GuideSelectedRaces,
                 GuideWindowLeft = updated.GuideWindowLeft,
                 GuideWindowTop = updated.GuideWindowTop,
@@ -297,8 +309,8 @@ public partial class MainWindow : Window
         {
             if (_latestSnapshot is { State: TrackerConnectionState.Connected } s)
             {
-                UpdateVitalBar(HpPctText, HpBarFill, s.HpRatio, s.Hp, s.HpMax);
-                UpdateVitalBar(MpPctText, MpBarFill, s.ManaRatio, s.Mana, s.ManaMax);
+                UpdateVitalBar(HpPctText, HpBarFill, s.HpRatio, s.Hp, s.HpMax, ref _hpBarMemo);
+                UpdateVitalBar(MpPctText, MpBarFill, s.ManaRatio, s.Mana, s.ManaMax, ref _mpBarMemo);
             }
         };
 
@@ -475,10 +487,15 @@ public partial class MainWindow : Window
             UpdateEnginePresence();
             if (_latestSnapshot is not null)
             {
-                if (!_settings.Collapsed && _latestSnapshot.IsPartialSnapshot)
+                if (_latestSnapshot.IsPartialSnapshot)
+                {
                     _engine.RequestRecompute();
+                }
                 else
+                {
                     RenderSnapshot(_latestSnapshot);
+                    _engine.RequestRecompute();
+                }
             }
         }
     }
@@ -532,8 +549,17 @@ public partial class MainWindow : Window
     private static bool IsGuideGeometryOnlyChange(AppSettings prev, AppSettings updated) =>
         string.Equals(prev.BisEra, updated.BisEra, StringComparison.Ordinal) &&
         prev.BisOnlyGlobalTop == updated.BisOnlyGlobalTop &&
-        Equals(prev.GuideSelectedClasses, updated.GuideSelectedClasses) &&
-        Equals(prev.GuideSelectedRaces, updated.GuideSelectedRaces);
+        FilterListsEqual(prev.GuideSelectedClasses, updated.GuideSelectedClasses) &&
+        FilterListsEqual(prev.GuideEpicSelectedClasses, updated.GuideEpicSelectedClasses) &&
+        FilterListsEqual(prev.GuideBisSelectedClasses, updated.GuideBisSelectedClasses) &&
+        FilterListsEqual(prev.GuideSelectedRaces, updated.GuideSelectedRaces);
+
+    private static bool FilterListsEqual(IReadOnlyList<string>? a, IReadOnlyList<string>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return a.SequenceEqual(b, StringComparer.OrdinalIgnoreCase);
+    }
 
     private static bool IsSettingsGeometryOnlyChange(AppSettings prev, AppSettings updated) =>
         string.Equals(prev.Theme, updated.Theme, StringComparison.Ordinal) &&
@@ -635,6 +661,8 @@ public partial class MainWindow : Window
 
         if ((themeChanged || langChanged) && _latestSnapshot is not null)
             RenderSnapshot(_latestSnapshot);
+        else if (_settings.Collapsed && presenceAffecting)
+            UpdateCollapsedSummaryText(_latestSnapshot);
         if (presenceAffecting)
             UpdateEnginePresence();
 
@@ -890,6 +918,8 @@ public partial class MainWindow : Window
             StatusCardBody.Text = Strings.Get("WaitingForGameBody", lang);
             FooterCountText.Text = string.Format(Strings.Get("FooterCountFmt", lang), 0, 0);
         }
+        _lastTrackedHeaderLang = string.Empty;
+        _lastFooterLang = string.Empty;
     }
 
     private void ApplyCollapsedState(bool collapsed, bool saveGeometry = true)
@@ -1303,8 +1333,9 @@ public partial class MainWindow : Window
             vm => vm.EntryKey,
             entry => entry.NormalizedKey,
             key => new MissingTrackedVm(key),
-            (vm, entry) => vm.UpdateFrom(
-                $"{waitingPrefix} {entry.DisplayTag}",
+            (vm, entry) => vm.UpdateFromPrefix(
+                waitingPrefix,
+                entry.DisplayTag,
                 tipUntrack,
                 entry.FormatNoteSummary(1),
                 entry.PrimaryWikiTitle ?? entry.Label,
@@ -1313,11 +1344,11 @@ public partial class MainWindow : Window
 
         bool hasPending = _missingItems.Count > 0;
         UiHelpers.SetVisibilityIfChanged(TrackedCard, hasPending ? Visibility.Visible : Visibility.Collapsed);
-        UiHelpers.SetTextIfChanged(TrackedHeaderText, $"{Strings.Get("TrackedHeader", lang)} (0/{_missingItems.Count})");
+        UpdateTrackedHeaderText(0, _missingItems.Count, lang);
 
         if (_spawnItems.Count > 0) _spawnItems.Clear();
         UiHelpers.SetVisibilityIfChanged(EmptyListPanel, Visibility.Collapsed);
-        UiHelpers.SetTextIfChanged(FooterCountText, string.Format(Strings.Get("FooterCountFmt", lang), 0, 0));
+        UpdateFooterCountText(0, 0, lang);
         UiHelpers.SetTextIfChanged(MiniSummaryText, StatusCardTitle.Text);
     }
 
@@ -1354,16 +1385,21 @@ public partial class MainWindow : Window
             InstanceBadgeText.Foreground = _accentBrush;
         }
         UiHelpers.SetTextIfChanged(ZoneNameText, snap.EffectiveZoneName);
-        string charInfo = snap.Level > 0
-            ? (string.IsNullOrEmpty(snap.CharacterName) ? $"Lv{snap.Level}" : $"{snap.CharacterName}  Lv{snap.Level}")
-            : (string.IsNullOrEmpty(snap.CharacterName) ? "—" : snap.CharacterName);
-        UiHelpers.SetTextIfChanged(CharInfoText, charInfo);
+        if (snap.Level != _lastCharLevel || !string.Equals(snap.CharacterName, _lastCharName, StringComparison.Ordinal))
+        {
+            _lastCharLevel = snap.Level;
+            _lastCharName = snap.CharacterName;
+            string charInfo = snap.Level > 0
+                ? (string.IsNullOrEmpty(snap.CharacterName) ? $"Lv{snap.Level}" : $"{snap.CharacterName}  Lv{snap.Level}")
+                : (string.IsNullOrEmpty(snap.CharacterName) ? "—" : snap.CharacterName);
+            UiHelpers.SetTextIfChanged(CharInfoText, charInfo);
+        }
         UiHelpers.SetTextIfChanged(LocText, snap.LocText);
         bool isFallback = string.Equals(snap.OffsetSource, "runtime-fallback", StringComparison.OrdinalIgnoreCase);
         UiHelpers.SetVisibilityIfChanged(DegradedText, isFallback ? Visibility.Visible : Visibility.Collapsed);
 
-        UpdateVitalBar(HpPctText, HpBarFill, snap.HpRatio, snap.Hp, snap.HpMax);
-        UpdateVitalBar(MpPctText, MpBarFill, snap.ManaRatio, snap.Mana, snap.ManaMax);
+        UpdateVitalBar(HpPctText, HpBarFill, snap.HpRatio, snap.Hp, snap.HpMax, ref _hpBarMemo);
+        UpdateVitalBar(MpPctText, MpBarFill, snap.ManaRatio, snap.Mana, snap.ManaMax, ref _mpBarMemo);
 
         string tipCopyHit = Strings.Get("TipCopyHitLoc", lang);
         string tipUntrack = Strings.Get("TipUntrack", lang);
@@ -1376,12 +1412,11 @@ public partial class MainWindow : Window
             id => new TrackedHitVm(id),
             (vm, hit) =>
             {
-                string ruleTag = hit.MatchedMode == TrackMatchMode.Contains ? $"~{hit.MatchedLabel}" : hit.MatchedLabel;
                 string note = TrackEntry.FormatNoteSummary(hit.Annotations, 2);
                 string? wikiTitle = TrackEntry.GetPrimaryWikiTitle(hit.Annotations) ?? hit.DisplayName;
                 if (note.Length > 0 || hit.Annotations is { Count: > 0 })
                     _noteBySpawnId[hit.SpawnId] = (note, wikiTitle, hit.Annotations);
-                vm.UpdateFromHit(hit, _settings.NameMode, lang, tipCopyHit, $"{tipUntrack} ({ruleTag})", note, wikiTitle);
+                vm.UpdateFromHitWithRule(hit, _settings.NameMode, lang, tipCopyHit, tipUntrack, note, wikiTitle);
             });
 
         string waitingPrefix = Strings.Get("WaitingSpawn", lang);
@@ -1391,8 +1426,9 @@ public partial class MainWindow : Window
             vm => vm.EntryKey,
             entry => entry.NormalizedKey,
             key => new MissingTrackedVm(key),
-            (vm, entry) => vm.UpdateFrom(
-                $"{waitingPrefix} {entry.DisplayTag}",
+            (vm, entry) => vm.UpdateFromPrefix(
+                waitingPrefix,
+                entry.DisplayTag,
                 tipUntrack,
                 entry.FormatNoteSummary(1),
                 entry.PrimaryWikiTitle ?? entry.Label,
@@ -1401,7 +1437,7 @@ public partial class MainWindow : Window
         UpdateGuideButtonsText();
         bool hasTracked = _hitItems.Count > 0 || _missingItems.Count > 0;
         UiHelpers.SetVisibilityIfChanged(TrackedCard, hasTracked ? Visibility.Visible : Visibility.Collapsed);
-        UiHelpers.SetTextIfChanged(TrackedHeaderText, $"{Strings.Get("TrackedHeader", lang)} ({_hitItems.Count}/{_hitItems.Count + _missingItems.Count})");
+        UpdateTrackedHeaderText(_hitItems.Count, _hitItems.Count + _missingItems.Count, lang);
 
         if (!snap.IsPartialSnapshot)
         {
@@ -1448,26 +1484,65 @@ public partial class MainWindow : Window
 
             UiHelpers.SetVisibilityIfChanged(EmptyListPanel, _spawnItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed);
             UpdateQuickTrackSearchButton();
-            UiHelpers.SetTextIfChanged(FooterCountText, string.Format(Strings.Get("FooterCountFmt", lang), snap.Rows.Count, snap.TotalLivingCount));
+            UpdateFooterCountText(snap.Rows.Count, snap.TotalLivingCount, lang);
         }
     }
 
-    private static void UpdateVitalBar(TextBlock text, Border fill, double? ratio, int cur, int max)
+    private void UpdateTrackedHeaderText(int hitCount, int totalCount, string lang)
+    {
+        if (hitCount == _lastTrackedHeaderHits && totalCount == _lastTrackedHeaderMissing &&
+            string.Equals(lang, _lastTrackedHeaderLang, StringComparison.Ordinal))
+            return;
+        _lastTrackedHeaderHits = hitCount;
+        _lastTrackedHeaderMissing = totalCount;
+        _lastTrackedHeaderLang = lang;
+        UiHelpers.SetTextIfChanged(TrackedHeaderText, $"{Strings.Get("TrackedHeader", lang)} ({hitCount}/{totalCount})");
+    }
+
+    private void UpdateFooterCountText(int listed, int total, string lang)
+    {
+        if (listed == _lastFooterListed && total == _lastFooterTotal &&
+            string.Equals(lang, _lastFooterLang, StringComparison.Ordinal))
+            return;
+        _lastFooterListed = listed;
+        _lastFooterTotal = total;
+        _lastFooterLang = lang;
+        UiHelpers.SetTextIfChanged(FooterCountText, string.Format(Strings.Get("FooterCountFmt", lang), listed, total));
+    }
+
+    private static void UpdateVitalBar(
+        TextBlock text,
+        Border fill,
+        double? ratio,
+        int cur,
+        int max,
+        ref (double? Ratio, int Cur, int Max, double Width) memo)
     {
         if (ratio is null || max <= 0)
         {
-            UiHelpers.SetTextIfChanged(text, "—");
-            if (text.ToolTip is not null) text.ToolTip = null;
-            if (fill.Width != 0) fill.Width = 0;
+            if (memo.Ratio is not null || memo.Max != 0 || memo.Width != 0)
+            {
+                memo = (null, 0, 0, 0);
+                UiHelpers.SetTextIfChanged(text, "—");
+                if (text.ToolTip is not null) text.ToolTip = null;
+                if (fill.Width != 0) fill.Width = 0;
+            }
             return;
         }
         double clamped = Math.Clamp(ratio.Value, 0.0, 1.0);
+        double parentWidth = fill.Parent is Border b && b.ActualWidth > 0 ? b.ActualWidth : 90;
+        double targetWidth = Math.Round(parentWidth * clamped, 1);
+        if (memo.Cur == cur && memo.Max == max &&
+            memo.Ratio is double prevRatio && Math.Abs(prevRatio - clamped) < 1e-4 &&
+            Math.Abs(memo.Width - targetWidth) < 0.5)
+        {
+            return;
+        }
+        memo = (clamped, cur, max, targetWidth);
         UiHelpers.SetTextIfChanged(text, $"{Math.Round(clamped * 100):0}%");
         string tip = $"{cur} / {max}";
         if (!Equals(text.ToolTip, tip))
             text.ToolTip = tip;
-        double parentWidth = fill.Parent is Border b && b.ActualWidth > 0 ? b.ActualWidth : 90;
-        double targetWidth = Math.Round(parentWidth * clamped, 1);
         if (double.IsNaN(fill.Width) || Math.Abs(fill.Width - targetWidth) >= 0.5)
             fill.Width = targetWidth;
     }
@@ -1626,7 +1701,8 @@ public partial class MainWindow : Window
     private void SpawnList_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
         if (e.OriginalSource is not DependencyObject dep ||
-            ItemsControl.ContainerFromElement(SpawnList, dep) is not ListViewItem { Content: SpawnItemVm vm } item)
+            ItemsControl.ContainerFromElement(SpawnList, dep) is not ListViewItem { Content: SpawnItemVm vm } item ||
+            vm.Row is null)
         {
             e.Handled = true;
             return;
@@ -2034,7 +2110,7 @@ public partial class MainWindow : Window
             return;
 
         var item = ItemsControl.ContainerFromElement(SpawnList, dep) as ListViewItem;
-        if (item?.Content is SpawnItemVm vm)
+        if (item?.Content is SpawnItemVm vm && vm.Row is not null)
         {
             _engine.ToggleTrackRow(vm.Row);
         }
@@ -2176,8 +2252,8 @@ public partial class MainWindow : Window
         UpdateLayout();
         if (!collapsed && snapshot.State == TrackerConnectionState.Connected)
         {
-            UpdateVitalBar(HpPctText, HpBarFill, snapshot.HpRatio, snapshot.Hp, snapshot.HpMax);
-            UpdateVitalBar(MpPctText, MpBarFill, snapshot.ManaRatio, snapshot.Mana, snapshot.ManaMax);
+            UpdateVitalBar(HpPctText, HpBarFill, snapshot.HpRatio, snapshot.Hp, snapshot.HpMax, ref _hpBarMemo);
+            UpdateVitalBar(MpPctText, MpBarFill, snapshot.ManaRatio, snapshot.Mana, snapshot.ManaMax, ref _mpBarMemo);
             UpdateLayout();
         }
     }

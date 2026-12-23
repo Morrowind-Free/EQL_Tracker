@@ -136,16 +136,27 @@ public sealed class PeImage
         var t = Text;
         var bytes = t.Data;
         var hits = new List<int>();
-        for (int i = 0; i <= bytes.Length - 7; i++)
+        if (bytes.Length < 7)
+            return hits;
+
+        ReadOnlySpan<byte> span = bytes;
+        int searchLimit = bytes.Length - 5;
+        int pos = 1;
+        while (pos < searchLimit)
         {
+            int rel = span[pos..searchLimit].IndexOf((byte)0x8D);
+            if (rel < 0) break;
+            int m = pos + rel;
+            int i = m - 1;
             byte b0 = bytes[i];
-            if ((b0 == 0x48 || b0 == 0x4C) && bytes[i + 1] == 0x8D && (bytes[i + 2] & 0xC7) == 0x05)
+            if ((b0 == 0x48 || b0 == 0x4C) && (bytes[i + 2] & 0xC7) == 0x05)
             {
-                int disp = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(i + 3, 4));
+                int disp = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(i + 3, 4));
                 long rva = (long)t.VirtualAddress + i + 7L + disp;
                 if (rva == targetRva)
                     hits.Add(i);
             }
+            pos = m + 1;
         }
         return hits;
     }

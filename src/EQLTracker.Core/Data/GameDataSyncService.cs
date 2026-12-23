@@ -19,9 +19,20 @@ public sealed class GameDataSyncService : IDisposable
         "airplane", "fearplane", "hateplane", "soldungb", "permafrost", "hole", "gukbottom", "nektropos",
     ];
 
+    private static readonly Dictionary<string, int> HighPriorityZoneRanks = BuildHighPriorityZoneRanks();
+
+    private static Dictionary<string, int> BuildHighPriorityZoneRanks()
+    {
+        var map = new Dictionary<string, int>(HighPriorityZoneKeys.Length, StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < HighPriorityZoneKeys.Length; i++)
+            map[HighPriorityZoneKeys[i]] = i;
+        return map;
+    }
+
     private readonly GameDataCacheStore _store;
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _rateGate = new(1, 1);
+    private readonly SemaphoreSlim _priorityWake = new(0, 1);
     private readonly ConcurrentQueue<ZoneIdentity> _priorityZones = new();
     private readonly HashSet<string> _priorityKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _sync = new();
@@ -103,7 +114,8 @@ public sealed class GameDataSyncService : IDisposable
             }
             else
             {
-                _bgCts?.Cancel();
+                try { _bgCts?.Cancel(); }
+                catch (ObjectDisposedException) { }
                 _bgCts = null;
             }
         }
@@ -122,6 +134,12 @@ public sealed class GameDataSyncService : IDisposable
             if (_disposed || _priorityKeys.Count >= MaxPriorityZones || !_priorityKeys.Add(zone.BaseZoneKey))
                 return;
             _priorityZones.Enqueue(zone);
+            if (_priorityWake.CurrentCount == 0)
+            {
+                try { _priorityWake.Release(); }
+                catch (SemaphoreFullException) { }
+                catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -252,7 +270,8 @@ public sealed class GameDataSyncService : IDisposable
     {
         lock (_sync)
         {
-            _manualCts?.Cancel();
+            try { _manualCts?.Cancel(); }
+            catch (ObjectDisposedException) { }
         }
     }
 
@@ -305,10 +324,9 @@ public sealed class GameDataSyncService : IDisposable
                 }
 
                 var now = DateTimeOffset.UtcNow;
-                var manifest = _store.GetManifest();
+                _store.NeedsBaseMetadataRefresh(DefaultTtl, now, out bool needEpic, out bool needZoneIndex, out bool needRaces);
 
-                if ((manifest.EpicUpdatedUtc is null || now - manifest.EpicUpdatedUtc.Value > DefaultTtl) &&
-                    now >= _epicNextRetryUtc)
+                if (needEpic && now >= _epicNextRetryUtc)
                 {
                     if (await SafeRun(() => SyncEpicsAsync(ct), ct).ConfigureAwait(false))
                     {
@@ -322,8 +340,7 @@ public sealed class GameDataSyncService : IDisposable
                     }
                 }
 
-                if ((manifest.ZoneIndexUpdatedUtc is null || now - manifest.ZoneIndexUpdatedUtc.Value > DefaultTtl) &&
-                    now >= _zoneIndexNextRetryUtc)
+                if (needZoneIndex && now >= _zoneIndexNextRetryUtc)
                 {
                     if (await SafeRun(() => EnsureZoneIndexAsync(ct), ct).ConfigureAwait(false))
                     {
@@ -337,8 +354,7 @@ public sealed class GameDataSyncService : IDisposable
                     }
                 }
 
-                if ((manifest.RacesUpdatedUtc is null || now - manifest.RacesUpdatedUtc.Value > DefaultTtl) &&
-                    now >= _racesNextRetryUtc)
+                if (needRaces && now >= _racesNextRetryUtc)
                 {
                     if (await SafeRun(() => SyncRacesAsync(ct), ct).ConfigureAwait(false))
                     {
@@ -385,7 +401,7 @@ public sealed class GameDataSyncService : IDisposable
                     {
                         RecordZoneBackoff(nextUnwarmed.CanonicalZoneKey);
                     }
-                    await Task.Delay(650, ct).ConfigureAwait(false);
+                    await WaitForWakeOrDelayAsync(650, ct).ConfigureAwait(false);
                     continue;
                 }
 
@@ -394,7 +410,8 @@ public sealed class GameDataSyncService : IDisposable
                     _store.FlushPendingWrites();
                     zonesSinceFlush = 0;
                 }
-                await Task.Delay(4000, ct).ConfigureAwait(false);
+                int waitMs = ComputeIdleWaitMs(DateTimeOffset.UtcNow, needEpic, needZoneIndex, needRaces);
+                await WaitForWakeOrDelayAsync(waitMs, ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -437,14 +454,55 @@ public sealed class GameDataSyncService : IDisposable
         return TimeSpan.FromSeconds(seconds);
     }
 
+    private int ComputeIdleWaitMs(DateTimeOffset now, bool needEpic, bool needZoneIndex, bool needRaces)
+    {
+        if (!_priorityZones.IsEmpty)
+            return 0;
+
+        DateTimeOffset earliest = DateTimeOffset.MaxValue;
+        if (needEpic && _epicNextRetryUtc > now && _epicNextRetryUtc < earliest)
+            earliest = _epicNextRetryUtc;
+        if (needZoneIndex && _zoneIndexNextRetryUtc > now && _zoneIndexNextRetryUtc < earliest)
+            earliest = _zoneIndexNextRetryUtc;
+        if (needRaces && _racesNextRetryUtc > now && _racesNextRetryUtc < earliest)
+            earliest = _racesNextRetryUtc;
+
+        lock (_sync)
+        {
+            foreach (var info in _zoneBackoff.Values)
+            {
+                if (info.NextRetryUtc > now && info.NextRetryUtc < earliest)
+                    earliest = info.NextRetryUtc;
+            }
+        }
+
+        if (earliest == DateTimeOffset.MaxValue)
+            return 60_000;
+
+        double deltaMs = (earliest - now).TotalMilliseconds;
+        return (int)Math.Clamp(Math.Ceiling(deltaMs), 1000, 60_000);
+    }
+
+    private async Task WaitForWakeOrDelayAsync(int delayMs, CancellationToken ct)
+    {
+        if (delayMs <= 0) return;
+        try
+        {
+            await _priorityWake.WaitAsync(delayMs, ct).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Service disposed while waiting
+        }
+    }
+
     private static IReadOnlyList<ZoneIndexEntry> OrderZonesByEndgamePriority(IReadOnlyList<ZoneIndexEntry> zones)
     {
         if (zones.Count <= 1) return zones;
 
         return zones.OrderBy(z =>
         {
-            int hi = Array.FindIndex(HighPriorityZoneKeys, k => k.Equals(z.CanonicalZoneKey, StringComparison.OrdinalIgnoreCase));
-            if (hi >= 0) return hi;
+            if (HighPriorityZoneRanks.TryGetValue(z.CanonicalZoneKey, out int hi)) return hi;
             if (z.Era == ExpansionEra.Kunark) return 100 + (100 - z.LevelMax);
             return 300 + (z.HasRaidFlag ? 0 : 100) + (100 - z.LevelMax);
         }).ToArray();
@@ -676,6 +734,7 @@ public sealed class GameDataSyncService : IDisposable
         {
             _http.Dispose();
             _rateGate.Dispose();
+            _priorityWake.Dispose();
         }
     }
 
@@ -686,9 +745,11 @@ public sealed class GameDataSyncService : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
-            _bgCts?.Cancel();
+            try { _bgCts?.Cancel(); }
+            catch (ObjectDisposedException) { }
             _bgCts = null;
-            _manualCts?.Cancel();
+            try { _manualCts?.Cancel(); }
+            catch (ObjectDisposedException) { }
             if (_inFlightOps == 0 && !_resourcesDisposed)
             {
                 _resourcesDisposed = true;
@@ -700,6 +761,7 @@ public sealed class GameDataSyncService : IDisposable
         {
             _http.Dispose();
             _rateGate.Dispose();
+            _priorityWake.Dispose();
         }
     }
 }

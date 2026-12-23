@@ -141,7 +141,9 @@ public static partial class NpcNameSanitizer
 
         s = LevelParenRegex().Replace(s, " ");
         s = TrailingParensRegex().Replace(s, string.Empty);
-        return MultiSpaceRegex().Replace(s, " ").Trim();
+        s = MultiSpaceRegex().Replace(s, " ").Trim();
+        string stripped = s.TrimStart('#', '*').Trim();
+        return stripped.Length > 0 ? stripped : s;
     }
 
     public static (string DisplayLabel, string TrackNpc, string WikiCandidate) ResolveEpicBracketName(string left, string? right)

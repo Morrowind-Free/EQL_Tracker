@@ -13,6 +13,7 @@
         Topmost="True"
         ShowInTaskbar="True"
         ResizeMode="CanResize"
+        UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display">
 
     <Border x:Name="RootBorder"
@@ -204,14 +205,14 @@
                         <!-- Loc + HP + MP -->
                         <Grid Margin="0,7,0,0">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="168"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
 
                             <!-- Click-to-copy Loc -->
                             <Button x:Name="BtnCopyLoc" Grid.Column="0" Style="{StaticResource ActionBtn}"
-                                    Height="22" Padding="7,0" Margin="0,0,8,0"
+                                    Height="22" Padding="7,0" Margin="0,0,8,0" HorizontalAlignment="Stretch"
                                     Click="BtnCopyLoc_Click">
                                 <StackPanel Orientation="Horizontal">
                                     <Path Data="{x:Static themes:IconPaths.Copy}"
@@ -408,32 +409,37 @@
                 <!-- 2D. Filter & Sort Toolbar -->
                 <StackPanel Grid.Row="2" Margin="0,0,0,6">
                     <!-- Row 0: EPIC / Race / BiS Linkage Bar -->
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                        <Button x:Name="BtnGuideEpic" Style="{StaticResource ActionBtn}" Height="23" Padding="9,0" Margin="0,0,5,0"
-                                Click="BtnGuideEpic_Click">
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="BtnGuideEpic" Grid.Column="0" Style="{StaticResource ActionBtn}" Height="23" Padding="7,0" Margin="0,0,5,0"
+                                HorizontalAlignment="Stretch" Click="BtnGuideEpic_Click">
                             <StackPanel Orientation="Horizontal">
                                 <Path x:Name="IconBtnEpic" Data="{x:Static themes:IconPaths.Sword}" Stroke="{DynamicResource AccentBrush}"
                                       StrokeThickness="1.6" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,5,0"/>
                                 <TextBlock x:Name="LblBtnEpic" Text="EPIC" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
-                        <Button x:Name="BtnGuideRace" Style="{StaticResource ActionBtn}" Height="23" Padding="9,0" Margin="0,0,5,0"
-                                Click="BtnGuideRace_Click">
+                        <Button x:Name="BtnGuideRace" Grid.Column="1" Style="{StaticResource ActionBtn}" Height="23" Padding="7,0" Margin="0,0,5,0"
+                                HorizontalAlignment="Stretch" Click="BtnGuideRace_Click">
                             <StackPanel Orientation="Horizontal">
                                 <Path x:Name="IconBtnRace" Data="{x:Static themes:IconPaths.Flag}" Stroke="{DynamicResource GoodBrush}"
                                       StrokeThickness="1.6" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,5,0"/>
                                 <TextBlock x:Name="LblBtnRace" Text="种族" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
-                        <Button x:Name="BtnGuideBis" Style="{StaticResource ActionBtn}" Height="23" Padding="9,0"
-                                Click="BtnGuideBis_Click">
+                        <Button x:Name="BtnGuideBis" Grid.Column="2" Style="{StaticResource ActionBtn}" Height="23" Padding="7,0"
+                                HorizontalAlignment="Stretch" Click="BtnGuideBis_Click">
                             <StackPanel Orientation="Horizontal">
                                 <Path x:Name="IconBtnBis" Data="{x:Static themes:IconPaths.Crown}" Stroke="{DynamicResource InfoBrush}"
                                       StrokeThickness="1.6" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,5,0"/>
                                 <TextBlock x:Name="LblBtnBis" Text="BiS" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
-                    </StackPanel>
+                    </Grid>
 
                     <!-- Row 1: Search + TrackAdd + NameMode + AdvFilter -->
                     <Grid>
@@ -560,7 +566,7 @@
                             </Grid>
 
                             <ToggleButton x:Name="BtnTrackMatchMode" Grid.Column="1"
-                                          Style="{StaticResource PillToggle}" Height="24" Padding="8,0"
+                                          Style="{StaticResource PillToggle}" Height="24" MinWidth="66" Padding="8,0"
                                           Margin="6,0,0,0" Content="精准"
                                           Click="BtnTrackMatchMode_Click"/>
 

@@ -29,6 +29,9 @@ public static partial class EpicQuestParser
     [GeneratedRegex(@"(?:[Pp]laceholder\s+(?:is|may be)\s+|PH\s*(?:is|:)\s*)(?:an?\s+|the\s+)?([A-Za-z0-9'`'\-\s]+?)(?:\s+or\s+|[.,;(\[{]|$)")]
     private static partial Regex PlaceholderRegex();
 
+    [GeneratedRegex(@"\.\.\.shared\([""'](?:DRU|RNG)[""']\)")]
+    private static partial Regex SharedSpreadRegex();
+
     private static readonly Dictionary<string, string> CityNpcSubZones = new(StringComparer.OrdinalIgnoreCase)
     {
         // Kaladim: South (kaladima) vs North (kaladimb)
@@ -185,10 +188,7 @@ public static partial class EpicQuestParser
             if ((clsCode is "DRU" or "RNG") && sharedBody is not null)
             {
                 string expandedShared = ExpandSharedForClass(sharedBody, isRanger: clsCode == "RNG");
-                arrSource = Regex.Replace(
-                    arrSource,
-                    @"\.\.\.shared\([""'](?:DRU|RNG)[""']\)",
-                    _ => expandedShared);
+                arrSource = SharedSpreadRegex().Replace(arrSource, _ => expandedShared);
             }
 
             var reader = new JsValueReader(arrSource);
@@ -298,11 +298,14 @@ public static partial class EpicQuestParser
         foreach (Match m in ItemBraceRegex().Matches(rawText))
         {
             string rawItem = m.Groups[1].Value;
-            string primary = rawItem.Split('|')[0].Trim();
+            int pipe = rawItem.IndexOf('|');
+            string primary = (pipe >= 0 ? rawItem[..pipe] : rawItem).Trim();
+            string wikiCandidate = (pipe >= 0 ? rawItem[(pipe + 1)..] : rawItem).Trim();
+            if (string.IsNullOrEmpty(wikiCandidate)) wikiCandidate = primary;
             if (!string.IsNullOrEmpty(primary) && !items.Contains(primary, StringComparer.OrdinalIgnoreCase))
             {
                 items.Add(primary);
-                string? w = ResolveWikiTitle(primary, wikiNameMap, noPageSet);
+                string? w = ResolveWikiTitle(wikiCandidate, wikiNameMap, noPageSet);
                 if (w is not null)
                     itemWikis.Add(w);
             }
@@ -334,9 +337,16 @@ public static partial class EpicQuestParser
             rawText.Contains("pick up", StringComparison.OrdinalIgnoreCase) ||
             rawText.Contains("fish ", StringComparison.OrdinalIgnoreCase))
         {
-            kind = npcs.Count > 0 && (rawText.Contains("kill", StringComparison.OrdinalIgnoreCase) || isRaid)
-                ? QuestTargetKind.Kill
-                : QuestTargetKind.ForageOrGround;
+            if (npcs.Count > 0 && (rawText.Contains("kill", StringComparison.OrdinalIgnoreCase) || isRaid))
+                kind = QuestTargetKind.Kill;
+            else if (npcs.Count > 0 &&
+                     (rawText.Contains("give", StringComparison.OrdinalIgnoreCase) ||
+                      rawText.Contains("hand", StringComparison.OrdinalIgnoreCase) ||
+                      rawText.Contains("turn in", StringComparison.OrdinalIgnoreCase) ||
+                      rawText.Contains("talk", StringComparison.OrdinalIgnoreCase)))
+                kind = QuestTargetKind.Talk;
+            else
+                kind = QuestTargetKind.ForageOrGround;
         }
         else if (rawText.Contains("combine", StringComparison.OrdinalIgnoreCase) && npcs.Count == 0)
         {
@@ -551,7 +561,7 @@ public static partial class EpicQuestParser
             if (i + 2 < sharedInner.Length &&
                 c == 'a' &&
                 sharedInner[i + 1] == '?' &&
-                (i == 0 || !char.IsLetterOrDigit(sharedInner[i - 1])))
+                (i == 0 || (!char.IsLetterOrDigit(sharedInner[i - 1]) && sharedInner[i - 1] != '_')))
             {
                 int trueStart = i + 2;
                 int colonIdx = FindTopLevelColon(sharedInner, trueStart);

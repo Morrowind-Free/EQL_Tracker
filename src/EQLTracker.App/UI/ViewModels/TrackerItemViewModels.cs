@@ -194,6 +194,9 @@ public sealed class TrackedHitVm : ObservableItem
     private int _lastLevel = int.MinValue;
     private string _lastRawLabel = string.Empty;
     private string _lastLang = string.Empty;
+    private string _lastUntrackTipBase = string.Empty;
+    private string _lastRuleLabel = string.Empty;
+    private TrackMatchMode _lastRuleMode = (TrackMatchMode)(-1);
 
     private TrackedHit? _hit;
     private LiveSpawnContext? _liveContextCache;
@@ -259,6 +262,29 @@ public sealed class TrackedHitVm : ObservableItem
     public string LocText { get => _locText; private set => SetField(ref _locText, value); }
     public string CopyTooltip { get => _copyTooltip; private set => SetField(ref _copyTooltip, value); }
     public string UntrackTooltip { get => _untrackTooltip; private set => SetField(ref _untrackTooltip, value); }
+
+    public void UpdateFromHitWithRule(
+        TrackedHit hit,
+        string nameMode,
+        string lang,
+        string copyTooltip,
+        string untrackPrefix,
+        string noteText = "",
+        string? wikiTitle = null)
+    {
+        if (!_hasInitialized ||
+            !string.Equals(_lastUntrackTipBase, untrackPrefix, StringComparison.Ordinal) ||
+            _lastRuleMode != hit.MatchedMode ||
+            !string.Equals(_lastRuleLabel, hit.MatchedLabel, StringComparison.Ordinal))
+        {
+            _lastUntrackTipBase = untrackPrefix;
+            _lastRuleMode = hit.MatchedMode;
+            _lastRuleLabel = hit.MatchedLabel;
+            string ruleTag = hit.MatchedMode == TrackMatchMode.Contains ? $"~{hit.MatchedLabel}" : hit.MatchedLabel;
+            UntrackTooltip = $"{untrackPrefix} ({ruleTag})";
+        }
+        UpdateFromHit(hit, nameMode, lang, copyTooltip, UntrackTooltip, noteText, wikiTitle);
+    }
 
     public void UpdateFromHit(
         TrackedHit hit,
@@ -336,6 +362,9 @@ public sealed class MissingTrackedVm : ObservableItem
     private bool _hasNote;
     private string _wikiTitle = string.Empty;
 
+    private string _lastDisplayPrefix = string.Empty;
+    private string _lastDisplayTag = string.Empty;
+
     public string EntryKey { get; }
 
     public MissingTrackedVm(string entryKey) => EntryKey = entryKey;
@@ -346,6 +375,25 @@ public sealed class MissingTrackedVm : ObservableItem
     public string NoteText { get => _noteText; private set => SetField(ref _noteText, value); }
     public bool HasNote { get => _hasNote; private set => SetField(ref _hasNote, value); }
     public string WikiTitle { get => _wikiTitle; private set => SetField(ref _wikiTitle, value); }
+
+    public void UpdateFromPrefix(
+        string waitingPrefix,
+        string displayTag,
+        string untrackTooltip,
+        string noteText = "",
+        string wikiTitle = "",
+        IReadOnlyList<TrackAnnotation>? activeAnnotations = null)
+    {
+        if (string.IsNullOrEmpty(_display) ||
+            !string.Equals(_lastDisplayPrefix, waitingPrefix, StringComparison.Ordinal) ||
+            !string.Equals(_lastDisplayTag, displayTag, StringComparison.Ordinal))
+        {
+            _lastDisplayPrefix = waitingPrefix;
+            _lastDisplayTag = displayTag;
+            Display = $"{waitingPrefix} {displayTag}";
+        }
+        UpdateFrom(Display, untrackTooltip, noteText, wikiTitle, activeAnnotations);
+    }
 
     public void UpdateFrom(
         string display,

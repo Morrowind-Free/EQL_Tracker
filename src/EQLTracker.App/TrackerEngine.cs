@@ -132,12 +132,14 @@ public sealed class TrackerEngine : IDisposable
         {
             if (_disposed || _presence == presence) return;
             var prevMode = RefreshScheduler.ResolveMode(_presence, _trackSet.Count > 0, _settings.SoundEnabled);
+            bool becameVisible = (!_presence.MainWindowVisible && presence.MainWindowVisible) ||
+                                 (!_presence.ChildToolVisible && presence.ChildToolVisible);
             _presence = presence;
             var nextMode = RefreshScheduler.ResolveMode(presence, _trackSet.Count > 0, _settings.SoundEnabled);
             _consecutiveIdleTicks = 0;
             if (nextMode != RefreshMode.Paused &&
                 (prevMode == RefreshMode.Paused || nextMode != prevMode ||
-                 presence.MainWindowExpanded || presence.MiniMapVisible))
+                 becameVisible || presence.MainWindowExpanded || presence.MiniMapVisible))
             {
                 SignalWakeLocked();
             }
@@ -591,7 +593,7 @@ public sealed class TrackerEngine : IDisposable
 
         var offsets = _offsets;
         bool validatedThisTick = false;
-        if (_ticksSinceValidation == 0 || _ticksSinceValidation >= 12)
+        if (_ticksSinceValidation == 0)
         {
             var validation = RuntimeFallbackLocator.ValidateLiveFrame(proc, proc.ModuleBase, offsets);
             if (validation == LiveValidationResult.PlayerUnavailable)

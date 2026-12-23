@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
@@ -101,7 +100,8 @@ public sealed class GuideCardVm(
     public Thickness CardBorderThickness { get => _cardBorderThickness; private set => SetField(ref _cardBorderThickness, value); }
 
     public Visibility CheckBoxVisibility => Trackable ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility WikiBtnVisibility => (!string.IsNullOrWhiteSpace(WikiTitle) || !TitleIsItem) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility WikiBtnVisibility => !string.IsNullOrWhiteSpace(WikiTitle) ? Visibility.Visible : Visibility.Collapsed;
+    public Cursor TitleCursor => !string.IsNullOrWhiteSpace(WikiTitle) ? Cursors.Hand : Cursors.Arrow;
     public Visibility SecondaryVisibility => string.IsNullOrEmpty(SecondaryTitle) ? Visibility.Collapsed : Visibility.Visible;
     public Visibility SummaryVisibility => string.IsNullOrEmpty(Summary) ? Visibility.Collapsed : Visibility.Visible;
     public Visibility NoteVisibility => string.IsNullOrEmpty(Note) ? Visibility.Collapsed : Visibility.Visible;
@@ -121,11 +121,7 @@ public sealed class GuideCardVm(
 
 public partial class GuideWindow : Window
 {
-    private static readonly string[] AllClassCodes =
-    [
-        "BRD", "BST", "BER", "CLR", "DRU", "ENC", "MAG", "MNK",
-        "NEC", "PAL", "RNG", "ROG", "SHD", "SHM", "WAR", "WIZ",
-    ];
+    private static readonly string[] AllClassCodes = BisRankingEngine.AllClassCodes;
 
     private static readonly string[] BisSlots =
     [
@@ -140,7 +136,8 @@ public partial class GuideWindow : Window
     private readonly bool _smokeTestMode;
 
     private IReadOnlyList<GuideCardVm> _cards = [];
-    private readonly HashSet<string> _selectedClasses = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _epicSelectedClasses = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _bisSelectedClasses = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _selectedRaces = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<ToggleButton> _classButtons = [];
     private readonly List<ToggleButton> _raceButtons = [];
@@ -158,6 +155,8 @@ public partial class GuideWindow : Window
     private bool _geometryDirty;
     private bool _syncing;
     private volatile bool _allowClose;
+
+    private HashSet<string> ActiveSelectedClasses => _activeTab == GuideTabKind.BiS ? _bisSelectedClasses : _epicSelectedClasses;
 
     public event Action<AppSettings>? SettingsChanged;
     public event Action<string, TrackAnnotation, TrackMatchMode>? TrackTargetRequested;
@@ -182,19 +181,8 @@ public partial class GuideWindow : Window
         ResultsList.ItemsSource = _cards;
         OverlayFocusBehavior.Attach(this);
 
-        if (_settings.GuideSelectedClasses is { } savedClasses)
-        {
-            foreach (string c in savedClasses)
-            {
-                if (AllClassCodes.Contains(c, StringComparer.OrdinalIgnoreCase))
-                    _selectedClasses.Add(c.ToUpperInvariant());
-            }
-        }
-        else
-        {
-            foreach (string c in AllClassCodes)
-                _selectedClasses.Add(c);
-        }
+        InitClassSet(_epicSelectedClasses, _settings.GuideEpicSelectedClasses ?? _settings.GuideSelectedClasses);
+        InitClassSet(_bisSelectedClasses, _settings.GuideBisSelectedClasses ?? _settings.GuideSelectedClasses);
 
         BuildFilterChips();
 
@@ -239,6 +227,9 @@ public partial class GuideWindow : Window
     {
         _activeTab = tab;
         SyncTabAndFilterChrome();
+        bool syncRunning = _syncService.IsManualSyncRunning;
+        BtnSyncZone.IsEnabled = !syncRunning;
+        BtnSyncZone.Content = Strings.Get(syncRunning ? "BtnSyncingShort" : "BtnSyncZoneShort", _settings.Language);
         if (!IsVisible)
         {
             _syncing = true;
@@ -364,11 +355,33 @@ public partial class GuideWindow : Window
         Close();
     }
 
+    private static void InitClassSet(HashSet<string> target, IReadOnlyList<string>? savedClasses)
+    {
+        target.Clear();
+        if (savedClasses is not null)
+        {
+            foreach (string c in savedClasses)
+            {
+                if (AllClassCodes.Contains(c, StringComparer.OrdinalIgnoreCase))
+                    target.Add(c.ToUpperInvariant());
+            }
+        }
+        else
+        {
+            foreach (string c in AllClassCodes)
+                target.Add(c);
+        }
+    }
+
     private void PersistFilterSelections()
     {
-        var savedClasses = _selectedClasses.Count == AllClassCodes.Length
+        var savedEpicClasses = _epicSelectedClasses.Count == AllClassCodes.Length
             ? null
-            : AllClassCodes.Where(c => _selectedClasses.Contains(c)).ToArray();
+            : AllClassCodes.Where(c => _epicSelectedClasses.Contains(c)).ToArray();
+
+        var savedBisClasses = _bisSelectedClasses.Count == AllClassCodes.Length
+            ? null
+            : AllClassCodes.Where(c => _bisSelectedClasses.Contains(c)).ToArray();
 
         var allRaces = RaceQuestParser.GetKnownRaceSlugs();
         var savedRaces = _selectedRaces.Count == allRaces.Count
@@ -377,7 +390,9 @@ public partial class GuideWindow : Window
 
         _settings = _settings with
         {
-            GuideSelectedClasses = savedClasses,
+            GuideSelectedClasses = null,
+            GuideEpicSelectedClasses = savedEpicClasses,
+            GuideBisSelectedClasses = savedBisClasses,
             GuideSelectedRaces = savedRaces,
         };
         SettingsChanged?.Invoke(_settings);
@@ -394,16 +409,18 @@ public partial class GuideWindow : Window
                 Style = (Style)FindResource("PillToggle"),
                 Content = cls,
                 Tag = cls,
+                Width = 42,
                 Height = 20,
-                Padding = new Thickness(6, 0, 6, 0),
+                Padding = new Thickness(0),
                 FontSize = 10,
                 Margin = new Thickness(0, 0, 3, 3),
-                IsChecked = _selectedClasses.Contains(cls),
+                IsChecked = ActiveSelectedClasses.Contains(cls),
             };
             btn.Click += (_, _) =>
             {
-                if (btn.IsChecked == true) _selectedClasses.Add(cls);
-                else _selectedClasses.Remove(cls);
+                var set = ActiveSelectedClasses;
+                if (btn.IsChecked == true) set.Add(cls);
+                else set.Remove(cls);
                 PersistFilterSelections();
                 RebuildResults();
             };
@@ -522,6 +539,8 @@ public partial class GuideWindow : Window
         ChkAllZones.Content = Strings.Get("ChkAllZones", lang);
         FilterPlaceholder.Text = Strings.Get("GuideFilterPlaceholder", lang);
         BtnBisGroupMode.Content = Strings.Get(_bisGroupByMob ? "BisGroupByMob" : "BisListByItem", lang);
+        LblEpicAtlas.Text = Strings.Get("BtnEpicAtlas", lang);
+        BtnEpicAtlas.ToolTip = Strings.Get("TipEpicAtlas", lang);
         BtnEraKunark.Content = Strings.Get("BisEraKunark55", lang);
         BtnEraClassic.Content = Strings.Get("BisEraClassic50", lang);
         ChkBisOnly.Content = Strings.Get("BisOnlyGlobalTop", lang);
@@ -559,12 +578,24 @@ public partial class GuideWindow : Window
             SlotFilterPanel.Visibility = _activeTab == GuideTabKind.BiS ? Visibility.Visible : Visibility.Collapsed;
             BisEraPanel.Visibility = _activeTab == GuideTabKind.BiS ? Visibility.Visible : Visibility.Collapsed;
             BtnBisGroupMode.Visibility = _activeTab == GuideTabKind.BiS ? Visibility.Visible : Visibility.Collapsed;
+            BtnEpicAtlas.Visibility = _activeTab == GuideTabKind.Epic ? Visibility.Visible : Visibility.Collapsed;
 
+            SyncClassChipChecks();
             UpdateZoneHeader();
         }
         finally
         {
             _syncing = false;
+        }
+    }
+
+    private void SyncClassChipChecks()
+    {
+        var active = ActiveSelectedClasses;
+        foreach (var btn in _classButtons)
+        {
+            if (btn.Tag is string cls)
+                btn.IsChecked = active.Contains(cls);
         }
     }
 
@@ -682,7 +713,7 @@ public partial class GuideWindow : Window
                 isChecked,
                 isChecked ? trackedBg : rowBg,
                 isChecked ? accent : divider,
-                new Thickness(isChecked ? 1 : 0, isChecked ? 1 : 0, isChecked ? 1 : 0, 1));
+                new Thickness(1));
 
             foreach (var chip in card.Chips)
             {
@@ -711,12 +742,14 @@ public partial class GuideWindow : Window
         string zoneKey, bool allZones, string query, HashSet<string> activeSourceIds, string lang,
         Brush rowBg, Brush trackedBg, Brush divider, Brush accent, Brush accentSoft, Brush warn, Brush warnSoft, Brush cardBg, Brush muted)
     {
-        var steps = allZones ? _cacheStore.GetAllEpics() : _cacheStore.GetEpicsForZone(zoneKey);
+        var steps = (allZones ? _cacheStore.GetAllEpics() : _cacheStore.GetEpicsForZone(zoneKey))
+            .OrderBy(s => s.ClassCode, StringComparer.Ordinal)
+            .ThenBy(s => s.StepNumber);
         var list = new List<GuideCardVm>();
 
         foreach (var step in steps)
         {
-            if (!_selectedClasses.Contains(step.ClassCode)) continue;
+            if (!_epicSelectedClasses.Contains(step.ClassCode)) continue;
             if (!MatchesInstanceFilter(step.IsRaid)) continue;
             if (!MatchesQuery(query, step.TargetNpc, step.Summary, step.ZoneName, step.ClassName) &&
                 (string.IsNullOrEmpty(query) || !step.Items.Any(i => i.Contains(query, StringComparison.OrdinalIgnoreCase))))
@@ -724,8 +757,8 @@ public partial class GuideWindow : Window
 
             string sourceId = $"epic:{step.Id}";
             bool isChecked = activeSourceIds.Contains(sourceId);
-            bool trackable = !string.IsNullOrWhiteSpace(step.TargetNpc) &&
-                             step.TargetKind is not QuestTargetKind.ForageOrGround and not QuestTargetKind.Combine;
+            bool hasNpc = !string.IsNullOrWhiteSpace(step.TargetNpc);
+            bool trackable = hasNpc;
 
             TrackAnnotation? ann = null;
             if (trackable)
@@ -743,26 +776,32 @@ public partial class GuideWindow : Window
             var badges = new List<GuideBadgeVm>
             {
                 new(step.ClassCode, accentSoft, accent),
+                new($"#{step.StepNumber}", cardBg, muted),
                 new(step.IsRaid ? Strings.Get("InstanceRaid", lang) : Strings.Get("InstanceNormal", lang), step.IsRaid ? warnSoft : cardBg, step.IsRaid ? warn : muted),
                 new(KindTagText(step.TargetKind, lang), cardBg, muted),
             };
+            if (!trackable)
+                badges.Add(new(Strings.Get("EpicNoteOnlyBadge", lang), cardBg, muted));
 
             var chips = BuildChips(step.Items, step.ItemWikiTitles, step.ZoneName, step.CoordsText, step.SayPhrases, lang);
-            var npcSummary = !string.IsNullOrWhiteSpace(step.TargetNpc)
+            var npcSummary = hasNpc
                 ? (_cacheStore.FindNpc(step.TargetNpc) ?? _cacheStore.FindNpc(step.NpcWikiTitle))
                 : null;
             string note = EnrichNoteWithWikiPh(step.Note, npcSummary, chips, step.TargetNpc, step.ZoneName, activeSourceIds, lang);
 
-            string title = !string.IsNullOrWhiteSpace(step.TargetNpc) ? step.TargetNpc : $"[{step.ZoneName} #{step.StepNumber}]";
+            string title = hasNpc
+                ? step.TargetNpc
+                : string.Format(Strings.Get("EpicStepTitleFmt", lang), step.StepNumber, KindTagText(step.TargetKind, lang));
+            string? wikiTitle = hasNpc ? step.NpcWikiTitle : null;
             string summary = allZones ? $"[{step.ZoneName}] {step.Summary}" : step.Summary;
 
             list.Add(new GuideCardVm(
-                title, step.NpcWikiTitle, false, step.ZoneName, trackable, isChecked,
+                title, wikiTitle, false, step.ZoneName, trackable, isChecked,
                 step.TargetNpc, TrackMatchMode.Exact, ann, sourceId, summary, note,
                 string.Empty, string.Empty, null, badges, chips,
                 isChecked ? trackedBg : rowBg,
                 isChecked ? accent : divider,
-                new Thickness(isChecked ? 1 : 0, isChecked ? 1 : 0, isChecked ? 1 : 0, 1)));
+                new Thickness(1)));
         }
 
         return list;
@@ -809,7 +848,7 @@ public partial class GuideWindow : Window
                 string.Empty, string.Empty, null, badges, chips,
                 isChecked ? trackedBg : rowBg,
                 isChecked ? accent : divider,
-                new Thickness(isChecked ? 1 : 0, isChecked ? 1 : 0, isChecked ? 1 : 0, 1)));
+                new Thickness(1)));
         }
 
         return list;
@@ -833,8 +872,15 @@ public partial class GuideWindow : Window
             if (bisOnly && !item.IsEndgameBiS) continue;
             if (_instanceFilter == "Normal" && item.InstanceMode == DropInstanceType.Raid) continue;
             if (_instanceFilter == "Raid" && item.InstanceMode == DropInstanceType.Normal) continue;
-            if (selectedSlot != "ALL" && !string.Equals(item.Slot, selectedSlot, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!MatchesSlotFilter(item, selectedSlot)) continue;
             if (!MatchesClassFilter(item.Classes)) continue;
+            if (bisOnly &&
+                _bisSelectedClasses.Count < AllClassCodes.Length &&
+                item.BisClasses is { Count: > 0 } bisCls &&
+                !bisCls.Any(c => _bisSelectedClasses.Contains(c)))
+            {
+                continue;
+            }
             if (!MatchesQuery(query, item.ItemName, item.DropNpc, item.Slot, item.ZoneName, item.EffectTag) &&
                 (string.IsNullOrEmpty(query) || !item.StatLines.Any(l => l.Contains(query, StringComparison.OrdinalIgnoreCase))))
                 continue;
@@ -892,7 +938,7 @@ public partial class GuideWindow : Window
                     string.Empty, string.Empty, null, badges, chips,
                     isChecked ? trackedBg : rowBg,
                     isChecked ? accent : divider,
-                    new Thickness(isChecked ? 1 : 0, isChecked ? 1 : 0, isChecked ? 1 : 0, 1)));
+                    new Thickness(1)));
             }
             return list;
         }
@@ -934,7 +980,7 @@ public partial class GuideWindow : Window
                 badges, [],
                 isChecked ? trackedBg : rowBg,
                 isChecked ? accent : divider,
-                new Thickness(isChecked ? 1 : 0, isChecked ? 1 : 0, isChecked ? 1 : 0, 1)));
+                new Thickness(1)));
         }
         return list;
     }
@@ -947,7 +993,23 @@ public partial class GuideWindow : Window
         for (int i = 0; i < items.Count; i++)
         {
             string item = items[i];
-            string? wiki = i < itemWikis.Count ? itemWikis[i] : item;
+            string? wiki = null;
+            if (itemWikis.Count == items.Count)
+            {
+                wiki = itemWikis[i];
+            }
+            else if (itemWikis.Count > 0)
+            {
+                string foldedItem = NameMatcher.FoldName(item);
+                for (int j = 0; j < itemWikis.Count; j++)
+                {
+                    if (string.Equals(NameMatcher.FoldName(itemWikis[j]), foldedItem, StringComparison.Ordinal))
+                    {
+                        wiki = itemWikis[j];
+                        break;
+                    }
+                }
+            }
             chips.Add(new GuideChipVm(item, null, GuideChipAction.WikiItem, item, wiki, zoneName));
         }
         if (!string.IsNullOrWhiteSpace(coords))
@@ -1021,14 +1083,28 @@ public partial class GuideWindow : Window
         _ => true,
     };
 
+    private static bool MatchesSlotFilter(BisItemInfo item, string selectedSlot)
+    {
+        if (selectedSlot == "ALL") return true;
+        if (string.Equals(item.Slot, selectedSlot, StringComparison.OrdinalIgnoreCase))
+            return true;
+        var slots = BisRankingEngine.ExtractEquippableSlots(item);
+        for (int i = 0; i < slots.Count; i++)
+        {
+            if (string.Equals(slots[i], selectedSlot, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
     private bool MatchesClassFilter(IReadOnlyList<string> itemClasses)
     {
-        if (_selectedClasses.Count == AllClassCodes.Length) return true;
-        if (_selectedClasses.Count == 0) return false;
-        if (itemClasses.Count == 0) return true;
-        foreach (string c in itemClasses)
+        if (_bisSelectedClasses.Count == AllClassCodes.Length) return true;
+        if (_bisSelectedClasses.Count == 0) return false;
+        var expanded = BisRankingEngine.ExpandClasses(itemClasses);
+        foreach (string c in expanded)
         {
-            if (c.Equals("ALL", StringComparison.OrdinalIgnoreCase) || _selectedClasses.Contains(c))
+            if (_bisSelectedClasses.Contains(c))
                 return true;
         }
         return false;
@@ -1105,7 +1181,7 @@ public partial class GuideWindow : Window
 
     private void EntityLink_MouseEnter(object sender, MouseEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: GuideCardVm vm } el)
+        if (sender is FrameworkElement { DataContext: GuideCardVm vm } el && !string.IsNullOrWhiteSpace(vm.WikiTitle))
         {
             if (vm.TitleIsItem) _hoverService.ScheduleItemHover(el, vm.Title, vm.WikiTitle, vm.ZoneName);
             else _hoverService.ScheduleNpcHover(el, vm.Title, vm.WikiTitle, null, vm.ZoneName);
@@ -1134,8 +1210,8 @@ public partial class GuideWindow : Window
     private void EntityWikiBtn_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        if (sender is Button { DataContext: GuideCardVm vm })
-            WikiLauncher.OpenTitle(vm.WikiTitle ?? vm.Title);
+        if (sender is Button { DataContext: GuideCardVm vm } && !string.IsNullOrWhiteSpace(vm.WikiTitle))
+            WikiLauncher.OpenTitle(vm.WikiTitle);
     }
 
     private void SecondaryWikiBtn_Click(object sender, RoutedEventArgs e)
@@ -1292,12 +1368,19 @@ public partial class GuideWindow : Window
         RebuildResults();
     }
 
+    private void BtnEpicAtlas_Click(object sender, RoutedEventArgs e)
+    {
+        _hoverService.HideImmediate();
+        WikiLauncher.OpenEpicAtlas();
+    }
+
     private void BtnClassAll_Click(object sender, RoutedEventArgs e)
     {
+        var set = ActiveSelectedClasses;
         foreach (var b in _classButtons)
         {
             b.IsChecked = true;
-            if (b.Tag is string c) _selectedClasses.Add(c);
+            if (b.Tag is string c) set.Add(c);
         }
         PersistFilterSelections();
         RebuildResults();
@@ -1305,7 +1388,7 @@ public partial class GuideWindow : Window
 
     private void BtnClassNone_Click(object sender, RoutedEventArgs e)
     {
-        _selectedClasses.Clear();
+        ActiveSelectedClasses.Clear();
         foreach (var b in _classButtons) b.IsChecked = false;
         PersistFilterSelections();
         RebuildResults();

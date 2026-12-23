@@ -9,11 +9,8 @@ namespace EQLTracker.App.UI.Themes;
 public static class IconPaths
 {
     public static readonly Geometry Radar = Parse("M12,2 A10,10 0 1,0 22,12 A10,10 0 0,0 12,2 Z M12,4 A8,8 0 1,1 4,12 A8,8 0 0,1 12,4 Z M12,7 A5,5 0 1,0 17,12 A5,5 0 0,0 12,7 Z M12,9 A3,3 0 1,1 9,12 A3,3 0 0,1 12,9 Z M12,12 L18.5,5.5");
-    public static readonly Geometry Sun = Parse("M12,7 A5,5 0 1,0 12,17 A5,5 0 1,0 12,7 Z M12,1 L12,4 M12,20 L12,23 M4.22,4.22 L6.34,6.34 M17.66,17.66 L19.78,19.78 M1,12 L4,12 M20,12 L23,12 M4.22,19.78 L6.34,17.66 M17.66,6.34 L19.78,4.22");
-    public static readonly Geometry Moon = Parse("M21,12.79 A9,9 0 1,1 11.21,3 A7,7 0 0,0 21,12.79 Z");
     public static readonly Geometry Bell = Parse("M18,8 A6,6 0 0,0 6,8 C6,15 3,17 3,17 L21,17 C21,17 18,15 18,8 Z M13.73,21 A2,2 0 0,1 10.27,21");
     public static readonly Geometry BellOff = Parse("M13.73,21 A2,2 0 0,1 10.27,21 M18.63,13 A17.89,17.89 0 0,1 18,8 A6,6 0 0,0 9.33,2.67 M6.26,6.26 A5.86,5.86 0 0,0 6,8 C6,15 3,17 3,17 L17,17 M1,1 L23,23");
-    public static readonly Geometry Sliders = Parse("M4,21 L4,14 M4,10 L4,3 M12,21 L12,12 M12,8 L12,3 M20,21 L20,16 M20,12 L20,3 M1,14 L7,14 M9,8 L15,8 M17,16 L23,16");
     public static readonly Geometry Pin = Parse("M12,17 L12,22 M5,17 L19,17 L17,11 L17,5 L19,3 L5,3 L7,5 L7,11 Z");
     public static readonly Geometry ChevronUp = Parse("M6,15 L12,9 L18,15");
     public static readonly Geometry ChevronDown = Parse("M6,9 L12,15 L18,9");
@@ -34,7 +31,6 @@ public static class IconPaths
     public static readonly Geometry Sword = Parse("M14.5,17.5 L3,6 V3 H6 L17.5,14.5 M13,19 L19,13 M16,16 L20,20 M19,21 L21,19");
     public static readonly Geometry Flag = Parse("M4,15 C4,15 5,14 8,14 C11,14 13,16 16,16 C19,16 20,15 20,15 V3 C20,3 19,4 16,4 C13,4 11,2 8,2 C5,2 4,3 4,3 Z M4,22 V15");
     public static readonly Geometry Crown = Parse("M2,19 H22 M3,16 L5,6 L9.5,11 L12,4 L14.5,11 L19,6 L21,16 Z");
-    public static readonly Geometry Database = Parse("M12,3 C7.03,3 3,4.79 3,7 V17 C3,19.21 7.03,21 12,21 C16.97,21 21,19.21 21,17 V7 C21,4.79 16.97,3 12,3 Z M3,12 C3,14.21 7.03,16 12,16 C16.97,16 21,14.21 21,12 M3,7 C3,9.21 7.03,11 12,11 C16.97,11 21,9.21 21,7");
 
     private static Geometry Parse(string pathData)
     {

@@ -39,7 +39,6 @@ public sealed class GameDataCacheStore
     private bool _manifestDirty;
     private long _cachedDiskBytes;
 
-    public event Action? CacheUpdated;
     public event Action<CacheUpdateEvent>? CacheUpdatedDetailed;
 
     public GameDataCacheStore(string? cacheDir = null)
@@ -55,108 +54,108 @@ public sealed class GameDataCacheStore
 
     public void LoadFromDisk()
     {
-        var manifest = ReadJsonFile<GameDataManifest>(Path.Combine(_cacheDir, "manifest.json")) ?? new GameDataManifest();
-        manifest = manifest with
+        lock (_ioLock)
         {
-            CachedZoneBisUtc = manifest.CachedZoneBisUtc is null
-                ? new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, DateTimeOffset>(manifest.CachedZoneBisUtc, StringComparer.OrdinalIgnoreCase),
-        };
-        var epics = ReadGzipJson<List<EpicStepTarget>>(Path.Combine(_cacheDir, "epic.json.gz")) ?? [];
-        var diskRaces = ReadGzipJson<List<RaceQuestTarget>>(Path.Combine(_cacheDir, "races.json.gz"));
-        var races = diskRaces is { Count: > 0 } ? diskRaces : [.. RaceQuestParser.BuildFromSeedOnly()];
-        var zoneIndex = ReadGzipJson<List<ZoneIndexEntry>>(Path.Combine(_cacheDir, "zones-index.json.gz")) ?? [];
+            var manifest = ReadJsonFile<GameDataManifest>(Path.Combine(_cacheDir, "manifest.json")) ?? new GameDataManifest();
+            manifest = manifest with
+            {
+                CachedZoneBisUtc = manifest.CachedZoneBisUtc is null
+                    ? new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, DateTimeOffset>(manifest.CachedZoneBisUtc, StringComparer.OrdinalIgnoreCase),
+            };
+            var epics = ReadGzipJson<List<EpicStepTarget>>(Path.Combine(_cacheDir, "epic.json.gz")) ?? [];
+            var diskRaces = ReadGzipJson<List<RaceQuestTarget>>(Path.Combine(_cacheDir, "races.json.gz"));
+            var races = diskRaces is { Count: > 0 } ? diskRaces : [.. RaceQuestParser.BuildFromSeedOnly()];
+            var zoneIndex = ReadGzipJson<List<ZoneIndexEntry>>(Path.Combine(_cacheDir, "zones-index.json.gz")) ?? [];
 
-        var bisByZone = new Dictionary<string, List<BisItemInfo>>(StringComparer.OrdinalIgnoreCase);
-        // Load per-zone files first
-        if (Directory.Exists(_zonesDir))
-        {
-            foreach (string file in Directory.EnumerateFiles(_zonesDir, "*.json.gz"))
+            var bisByZone = new Dictionary<string, List<BisItemInfo>>(StringComparer.OrdinalIgnoreCase);
+            // Load per-zone files first
+            if (Directory.Exists(_zonesDir))
             {
-                string key = Path.GetFileNameWithoutExtension(Path.GetFileNameWithoutExtension(file));
-                var zoneItems = ReadGzipJson<List<BisItemInfo>>(file);
-                if (zoneItems is not null && !string.IsNullOrEmpty(key))
-                    bisByZone[key] = zoneItems;
-            }
-        }
-        // Also merge any zones still present only in legacy monolithic bis-index.json.gz
-        string legacyBisPath = Path.Combine(_cacheDir, "bis-index.json.gz");
-        bool mergedLegacyBis = false;
-        if (File.Exists(legacyBisPath))
-        {
-            var legacy = ReadGzipJson<Dictionary<string, List<BisItemInfo>>>(legacyBisPath);
-            if (legacy is not null)
-            {
-                foreach (var kv in legacy)
+                foreach (string file in Directory.EnumerateFiles(_zonesDir, "*.json.gz"))
                 {
-                    if (!bisByZone.ContainsKey(kv.Key) && kv.Value is not null)
+                    string key = Path.GetFileNameWithoutExtension(Path.GetFileNameWithoutExtension(file));
+                    var zoneItems = ReadGzipJson<List<BisItemInfo>>(file);
+                    if (zoneItems is not null && !string.IsNullOrEmpty(key))
+                        bisByZone[key] = zoneItems;
+                }
+            }
+            // Also merge any zones still present only in legacy monolithic bis-index.json.gz
+            string legacyBisPath = Path.Combine(_cacheDir, "bis-index.json.gz");
+            bool mergedLegacyBis = false;
+            if (File.Exists(legacyBisPath))
+            {
+                var legacy = ReadGzipJson<Dictionary<string, List<BisItemInfo>>>(legacyBisPath);
+                if (legacy is not null)
+                {
+                    foreach (var kv in legacy)
                     {
-                        bisByZone[kv.Key] = kv.Value;
-                        mergedLegacyBis = true;
+                        if (!bisByZone.ContainsKey(kv.Key) && kv.Value is not null)
+                        {
+                            bisByZone[kv.Key] = kv.Value;
+                            mergedLegacyBis = true;
+                        }
                     }
                 }
             }
-        }
 
-        bool migratedSchema2 = false;
-        if (manifest.SchemaVersion < 2)
-        {
-            migratedSchema2 = true;
-            bisByZone = SanitizeLegacyBisByZone(bisByZone);
-            manifest = manifest with
+            bool migratedSchema2 = false;
+            if (manifest.SchemaVersion < 2)
             {
-                CachedZoneBisUtc = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase),
-            };
-        }
-
-        bool migratedSchema3 = false;
-        if (manifest.SchemaVersion < 3)
-        {
-            migratedSchema3 = true;
-            epics = SanitizeLegacyEpics(epics);
-            races = SanitizeLegacyRaces(races);
-            manifest = manifest with
-            {
-                SchemaVersion = 3,
-                EpicUpdatedUtc = null,
-                RacesUpdatedUtc = null,
-                EpicCount = epics.Count,
-                RaceCount = races.Count,
-            };
-        }
-
-        var wikiPack = ReadGzipJson<WikiEntityPack>(Path.Combine(_cacheDir, "wiki-entities.json.gz"));
-        var npcs = new Dictionary<string, WikiEntitySummary>(StringComparer.Ordinal);
-        var items = new Dictionary<string, WikiEntitySummary>(StringComparer.Ordinal);
-        bool sanitizedAnyWiki = false;
-        if (wikiPack is not null)
-        {
-            if (wikiPack.Npcs is not null)
-            {
-                foreach (var npc in wikiPack.Npcs)
+                migratedSchema2 = true;
+                bisByZone = SanitizeLegacyBisByZone(bisByZone);
+                manifest = manifest with
                 {
-                    if (npc is null) continue;
-                    var cleanNpc = NeedsWikiCleanup(npc) ? SanitizeWikiSummaryAndTrack(npc, ref sanitizedAnyWiki) : npc;
-                    string f = NameMatcher.FoldName(cleanNpc.Title);
-                    if (f.Length > 0) npcs[f] = cleanNpc;
+                    CachedZoneBisUtc = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase),
+                };
+            }
+
+            bool migratedSchema3 = false;
+            if (manifest.SchemaVersion < 3)
+            {
+                migratedSchema3 = true;
+                epics = SanitizeLegacyEpics(epics);
+                races = SanitizeLegacyRaces(races);
+                manifest = manifest with
+                {
+                    SchemaVersion = 3,
+                    EpicUpdatedUtc = null,
+                    RacesUpdatedUtc = null,
+                    EpicCount = epics.Count,
+                    RaceCount = races.Count,
+                };
+            }
+
+            var wikiPack = ReadGzipJson<WikiEntityPack>(Path.Combine(_cacheDir, "wiki-entities.json.gz"));
+            var npcs = new Dictionary<string, WikiEntitySummary>(StringComparer.Ordinal);
+            var items = new Dictionary<string, WikiEntitySummary>(StringComparer.Ordinal);
+            bool sanitizedAnyWiki = false;
+            if (wikiPack is not null)
+            {
+                if (wikiPack.Npcs is not null)
+                {
+                    foreach (var npc in wikiPack.Npcs)
+                    {
+                        if (npc is null) continue;
+                        var cleanNpc = NeedsWikiCleanup(npc) ? SanitizeWikiSummaryAndTrack(npc, ref sanitizedAnyWiki) : npc;
+                        string f = NameMatcher.FoldName(cleanNpc.Title);
+                        if (f.Length > 0) npcs[f] = cleanNpc;
+                    }
+                }
+                if (wikiPack.Items is not null)
+                {
+                    foreach (var item in wikiPack.Items)
+                    {
+                        if (item is null) continue;
+                        var cleanItem = NeedsWikiCleanup(item) ? SanitizeWikiSummaryAndTrack(item, ref sanitizedAnyWiki) : item;
+                        string f = NameMatcher.FoldName(cleanItem.Title);
+                        if (f.Length > 0) items[f] = cleanItem;
+                    }
                 }
             }
-            if (wikiPack.Items is not null)
-            {
-                foreach (var item in wikiPack.Items)
-                {
-                    if (item is null) continue;
-                    var cleanItem = NeedsWikiCleanup(item) ? SanitizeWikiSummaryAndTrack(item, ref sanitizedAnyWiki) : item;
-                    string f = NameMatcher.FoldName(cleanItem.Title);
-                    if (f.Length > 0) items[f] = cleanItem;
-                }
-            }
-        }
 
-        bool hadDiskState = File.Exists(Path.Combine(_cacheDir, "manifest.json")) || mergedLegacyBis || File.Exists(legacyBisPath);
-        if (hadDiskState && (migratedSchema2 || migratedSchema3 || mergedLegacyBis || File.Exists(legacyBisPath) || sanitizedAnyWiki))
-        {
-            lock (_ioLock)
+            bool hadDiskState = File.Exists(Path.Combine(_cacheDir, "manifest.json")) || mergedLegacyBis || File.Exists(legacyBisPath);
+            if (hadDiskState && (migratedSchema2 || migratedSchema3 || mergedLegacyBis || File.Exists(legacyBisPath) || sanitizedAnyWiki))
             {
                 if (migratedSchema2 || mergedLegacyBis)
                 {
@@ -179,29 +178,45 @@ public sealed class GameDataCacheStore
                     try { File.Delete(legacyBisPath); } catch { }
                 }
             }
-        }
 
-        long bytes = MeasureDirectoryBytes(_cacheDir);
+            long bytes = MeasureDirectoryBytes(_cacheDir);
 
-        lock (_sync)
-        {
-            _manifest = manifest;
-            _epics = epics;
-            _races = races;
-            _zoneIndex = zoneIndex;
-            _bisByZone = bisByZone;
-            _npcsByFolded = npcs;
-            _itemsByFolded = items;
-            RebuildWikiSecondaryIndicesLocked();
-            _bisVersion++;
-            _rankedCache.Clear();
-            _cachedDiskBytes = bytes;
+            lock (_sync)
+            {
+                _manifest = manifest;
+                _epics = epics;
+                _races = races;
+                _zoneIndex = zoneIndex;
+                _bisByZone = bisByZone;
+                _npcsByFolded = npcs;
+                _itemsByFolded = items;
+                RebuildWikiSecondaryIndicesLocked();
+                _bisVersion++;
+                _rankedCache.Clear();
+                _cachedDiskBytes = bytes;
+            }
         }
     }
 
     public GameDataManifest GetManifest()
     {
         lock (_sync) return CloneManifestLocked();
+    }
+
+    internal bool NeedsBaseMetadataRefresh(
+        TimeSpan ttl,
+        DateTimeOffset now,
+        out bool needEpic,
+        out bool needZoneIndex,
+        out bool needRaces)
+    {
+        lock (_sync)
+        {
+            needEpic = _manifest.EpicUpdatedUtc is null || now - _manifest.EpicUpdatedUtc.Value > ttl;
+            needZoneIndex = _manifest.ZoneIndexUpdatedUtc is null || now - _manifest.ZoneIndexUpdatedUtc.Value > ttl;
+            needRaces = _manifest.RacesUpdatedUtc is null || now - _manifest.RacesUpdatedUtc.Value > ttl;
+            return needEpic || needZoneIndex || needRaces;
+        }
     }
 
     public CacheStats GetStats()
@@ -295,20 +310,7 @@ public sealed class GameDataCacheStore
 
             // Compute ranking outside lock, then store only if _bisByZone did not change concurrently
             var ranked = BisRankingEngine.RankForEra(snapshot, era);
-            var byZoneTmp = new Dictionary<string, List<BisItemInfo>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var item in ranked)
-            {
-                if (string.IsNullOrWhiteSpace(item.CanonicalZoneKey)) continue;
-                if (!byZoneTmp.TryGetValue(item.CanonicalZoneKey, out var zlist))
-                {
-                    zlist = [];
-                    byZoneTmp[item.CanonicalZoneKey] = zlist;
-                }
-                zlist.Add(item);
-            }
-            var byZone = new Dictionary<string, IReadOnlyList<BisItemInfo>>(byZoneTmp.Count, StringComparer.OrdinalIgnoreCase);
-            foreach (var kv in byZoneTmp)
-                byZone[kv.Key] = kv.Value;
+            var byZone = BuildRankedByZone(ranked);
 
             var entry = (ranked, byZone);
             lock (_sync)
@@ -332,7 +334,27 @@ public sealed class GameDataCacheStore
                 finalSnap.AddRange(list);
         }
         var finalRanked = BisRankingEngine.RankForEra(finalSnap, era);
-        return (finalRanked, new Dictionary<string, IReadOnlyList<BisItemInfo>>(StringComparer.OrdinalIgnoreCase));
+        return (finalRanked, BuildRankedByZone(finalRanked));
+    }
+
+    private static Dictionary<string, IReadOnlyList<BisItemInfo>> BuildRankedByZone(IReadOnlyList<BisItemInfo> ranked)
+    {
+        var byZoneTmp = new Dictionary<string, List<BisItemInfo>>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < ranked.Count; i++)
+        {
+            var item = ranked[i];
+            if (string.IsNullOrWhiteSpace(item.CanonicalZoneKey)) continue;
+            if (!byZoneTmp.TryGetValue(item.CanonicalZoneKey, out var zlist))
+            {
+                zlist = [];
+                byZoneTmp[item.CanonicalZoneKey] = zlist;
+            }
+            zlist.Add(item);
+        }
+        var byZone = new Dictionary<string, IReadOnlyList<BisItemInfo>>(byZoneTmp.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in byZoneTmp)
+            byZone[kv.Key] = kv.Value;
+        return byZone;
     }
 
     public ZoneGuideAvailability GetZoneAvailability(string? canonicalZoneKey, BisEraMode era, bool bisOnlyGlobalTop)
@@ -709,7 +731,6 @@ public sealed class GameDataCacheStore
     private void NotifyUpdated(CacheDataKind kind, string? zoneKey)
     {
         CacheUpdatedDetailed?.Invoke(new CacheUpdateEvent(kind, zoneKey));
-        CacheUpdated?.Invoke();
     }
 
     private GameDataManifest CloneManifestLocked() => _manifest with

@@ -65,7 +65,7 @@ public sealed class ThemePaletteTests
             "SortName", "PinnedTop", "ColLevel", "ColDir", "ColDist", "ColName", "ColCoords",
             "ResetFilters", "LevelRange", "DistRange", "ExcludeLabel", "EmptyList", "Copied",
             "DegradedNotice", "Opacity", "TrayShow", "TrayTheme", "TrayRelocate", "TrayResetPos",
-            "TrayExit", "TipTheme", "TipLanguage", "TipSound", "TipOpacity", "TipPin", "TipCollapse",
+            "TrayExit", "TipSound", "TipPin", "TipCollapse",
             "TipClose", "TipCopyLoc", "TipCopyHitLoc", "TipUntrack", "TipAdvFilter", "TipSortDir",
             "TipPinnedTop", "TipRelocate", "TipResize", "TipClearSearch", "TipMiniMap", "MiniMapTitle",
             "MiniMapAutoCenter", "MiniMapLabels", "MiniMapAllSpawns", "MiniMapNoMap", "MiniMapHint",
@@ -75,12 +75,12 @@ public sealed class ThemePaletteTests
             "TrackMatchContains", "TipTrackMatchExact", "TipTrackMatchContains", "TrackAddConfirm",
             "QuickTrackFmt", "TipSearchQuickTrack", "WaitingCollapsedFmt", "FooterCountFmt",
             "RaidZone", "BtnEpic", "BtnRace", "BtnBis", "TipGuideEpic", "TipGuideRace", "TipGuideBis",
-            "TipSettings", "TipDonate", "TipCloseWindow", "TipOpenWiki",
+            "TipSettings", "TipDonate", "TipCloseWindow",
             "DonateTitle", "DonateDesc", "DonateChannelWeChat", "DonateChannelAlipay", "DonateQrPlaceholder", "BtnCloseText",
             "SettingsTitle", "SecAppearance", "LblTheme", "ThemeDark", "ThemeLight", "LblLang",
-            "LblAccent", "LblCustomHex", "BtnApply", "ChkShowDonate", "SecMiniMap", "LblMapLabelMode",
+            "LblAccent", "LblCustomHex", "BtnApply", "ChkShowDonate", "LblMapLabelMode",
             "MapModeSmart", "MapModeNearest", "MapModeCompact", "LblMapFontSize", "ChkPauseCollapsed",
-            "ChkAdaptiveRefresh", "SecMemory", "MemoryConnectedFmt", "SecCache", "ChkBackgroundCache",
+            "ChkAdaptiveRefresh", "MemoryConnectedFmt", "SecCache", "ChkBackgroundCache",
             "CacheStatsFmt", "BtnSyncAll", "BtnSyncZone", "BtnSyncEpic", "BtnSyncRace", "BtnSyncBis",
             "BtnSyncWiki", "BtnCancel", "BtnClearCache", "SyncStarting", "SyncFetchingEpic",
             "SyncFetchingRaces", "SyncFetchingZone", "SyncFetchingBis", "SyncFetchingWiki",
@@ -97,7 +97,7 @@ public sealed class ThemePaletteTests
             "TipGuideHasDataFmt", "TipGuideHasDataTrackedFmt", "TipGuideNoDataFmt", "TipGuideSyncingFmt",
             "Accent_Default", "Accent_Gold", "Accent_Sky", "Accent_Emerald",
             "Accent_Violet", "Accent_Crimson", "Accent_Amber", "Accent_Teal",
-            "SecConnectionPerf",
+            "SecConnectionPerf", "EpicStepTitleFmt", "EpicNoteOnlyBadge", "BtnEpicAtlas", "TipEpicAtlas",
             "MenuRowWiki", "MenuRowTrack", "MenuRowCopyWay", "MenuRowCopyName",
             "BtnSyncingShort", "SyncAlreadyRunning", "HoverRespawnFmt", "HoverPhLabel", "TipTrackPhFmt"
         ];
@@ -110,6 +110,8 @@ public sealed class ThemePaletteTests
                 Assert.NotEqual(key, val);
             if (key == "FooterCountFmt")
                 Assert.False(string.IsNullOrWhiteSpace(string.Format(val, 1, 2)));
+            else if (key == "EpicStepTitleFmt")
+                Assert.False(string.IsNullOrWhiteSpace(string.Format(val, 1, "Kill")));
             else if (key == "TipGuideHasDataFmt" || key == "HoverTypeIdFmt")
                 Assert.False(string.IsNullOrWhiteSpace(string.Format(val, "EPIC", 5)));
             else if (key == "TipGuideHasDataTrackedFmt")
@@ -137,9 +139,6 @@ public sealed class ThemePaletteTests
                 Assert.False(string.IsNullOrWhiteSpace(phrase));
             }
         }
-
-        var row = new SpawnRow(1, SpawnKind.Mob, 10, "a bat", "a_bat01", 1, 2, 3, 100, 5, new RelativeDirection(DirectionSlice.Ahead, VerticalPitch.Level, 5, 5));
-        Assert.Contains("a bat", Strings.RowTooltip(row, lang));
     }
 
     [Fact]

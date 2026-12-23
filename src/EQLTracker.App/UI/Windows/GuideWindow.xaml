@@ -12,6 +12,7 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="CanResize"
+        UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display">
 
     <Border Background="{DynamicResource WindowBgBrush}"
@@ -38,11 +39,11 @@
                     </Button>
 
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ToggleButton x:Name="TabEpic" Style="{StaticResource PillToggle}" Height="24" Padding="10,0" Margin="0,0,4,0"
+                        <ToggleButton x:Name="TabEpic" Style="{StaticResource PillToggle}" Height="24" MinWidth="52" Padding="10,0" Margin="0,0,4,0"
                                       Content="EPIC" Click="Tab_Click" Tag="Epic"/>
-                        <ToggleButton x:Name="TabRace" Style="{StaticResource PillToggle}" Height="24" Padding="10,0" Margin="0,0,4,0"
+                        <ToggleButton x:Name="TabRace" Style="{StaticResource PillToggle}" Height="24" MinWidth="52" Padding="10,0" Margin="0,0,4,0"
                                       Content="种族" Click="Tab_Click" Tag="Race"/>
-                        <ToggleButton x:Name="TabBis" Style="{StaticResource PillToggle}" Height="24" Padding="10,0"
+                        <ToggleButton x:Name="TabBis" Style="{StaticResource PillToggle}" Height="24" MinWidth="52" Padding="10,0"
                                       Content="BiS" Click="Tab_Click" Tag="BiS"/>
                     </StackPanel>
                 </DockPanel>
@@ -60,9 +61,9 @@
                     </Grid.RowDefinitions>
                     <DockPanel Grid.Row="0" LastChildFill="True">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                            <Button x:Name="BtnSyncZone" Style="{StaticResource ActionBtn}" Height="22" Padding="8,0" FontSize="10.5"
+                            <Button x:Name="BtnSyncZone" Style="{StaticResource ActionBtn}" Height="22" MinWidth="66" Padding="8,0" FontSize="10.5"
                                     Margin="0,0,4,0" Content="拉取本区" Click="BtnSyncZone_Click"/>
-                            <Button x:Name="BtnClearTab" Style="{StaticResource ActionBtn}" Height="22" Padding="8,0" FontSize="10.5"
+                            <Button x:Name="BtnClearTab" Style="{StaticResource ActionBtn}" Height="22" MinWidth="64" Padding="8,0" FontSize="10.5"
                                     Content="清空本类" Click="BtnClearTab_Click"/>
                         </StackPanel>
                         <TextBlock x:Name="ZoneTitleText" Text="—" FontSize="12" FontWeight="SemiBold"
@@ -71,11 +72,11 @@
 
                     <DockPanel Grid.Row="1" Margin="0,6,0,0" LastChildFill="False">
                         <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                            <ToggleButton x:Name="BtnModeAll" Style="{StaticResource PillToggle}" Height="21" Padding="7,0" FontSize="10.5"
+                            <ToggleButton x:Name="BtnModeAll" Style="{StaticResource PillToggle}" Height="21" MinWidth="46" Padding="7,0" FontSize="10.5"
                                           Margin="0,0,3,0" Content="全部" Click="InstanceFilter_Click" Tag="All"/>
-                            <ToggleButton x:Name="BtnModeNormal" Style="{StaticResource PillToggle}" Height="21" Padding="7,0" FontSize="10.5"
+                            <ToggleButton x:Name="BtnModeNormal" Style="{StaticResource PillToggle}" Height="21" MinWidth="46" Padding="7,0" FontSize="10.5"
                                           Margin="0,0,3,0" Content="普通本" Click="InstanceFilter_Click" Tag="Normal"/>
-                            <ToggleButton x:Name="BtnModeRaid" Style="{StaticResource PillToggle}" Height="21" Padding="7,0" FontSize="10.5"
+                            <ToggleButton x:Name="BtnModeRaid" Style="{StaticResource PillToggle}" Height="21" MinWidth="46" Padding="7,0" FontSize="10.5"
                                           Content="Raid本" Click="InstanceFilter_Click" Tag="Raid"/>
                         </StackPanel>
 
@@ -114,17 +115,29 @@
                                        Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
                                        Margin="25,0,8,0" IsHitTestVisible="False"/>
                         </Grid>
-                        <ToggleButton x:Name="BtnBisGroupMode" Grid.Column="1" Style="{StaticResource PillToggle}" Height="24"
+                        <ToggleButton x:Name="BtnBisGroupMode" Grid.Column="1" Style="{StaticResource PillToggle}" Height="24" MinWidth="74"
                                       Margin="6,0,0,0" Padding="8,0" Content="按怪分组" Visibility="Collapsed"
                                       Click="BtnBisGroupMode_Click"/>
+                        <Button x:Name="BtnEpicAtlas" Grid.Column="1" Style="{StaticResource AccentBtn}" Height="24" MinWidth="78"
+                                Margin="6,0,0,0" Padding="8,0" FontSize="10.5"
+                                Click="BtnEpicAtlas_Click">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="LblEpicAtlas" Text="路线规划" Foreground="{DynamicResource AccentBrush}"
+                                           FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <Path Data="{x:Static themes:IconPaths.ExternalLink}"
+                                      Stroke="{DynamicResource AccentBrush}"
+                                      StrokeThickness="1.6" Width="10" Height="10" Stretch="Uniform"
+                                      VerticalAlignment="Center" Margin="4,0,0,0"/>
+                            </StackPanel>
+                        </Button>
                     </Grid>
 
                     <!-- BiS Era + Global Top Filter Bar (for BiS tab) -->
                     <DockPanel x:Name="BisEraPanel" Visibility="Collapsed" Margin="0,0,0,6" LastChildFill="False">
                         <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                            <ToggleButton x:Name="BtnEraKunark" Style="{StaticResource PillToggle}" Height="21" Padding="8,0" FontSize="10.5"
+                            <ToggleButton x:Name="BtnEraKunark" Style="{StaticResource PillToggle}" Height="21" MinWidth="84" Padding="8,0" FontSize="10.5"
                                           Margin="0,0,4,0" Content="Kunark 55级" Click="BisEra_Click" Tag="kunark55"/>
-                            <ToggleButton x:Name="BtnEraClassic" Style="{StaticResource PillToggle}" Height="21" Padding="8,0" FontSize="10.5"
+                            <ToggleButton x:Name="BtnEraClassic" Style="{StaticResource PillToggle}" Height="21" MinWidth="84" Padding="8,0" FontSize="10.5"
                                           Content="旧大陆 50级" Click="BisEra_Click" Tag="classic50"/>
                         </StackPanel>
                         <CheckBox x:Name="ChkBisOnly" DockPanel.Dock="Right" Content="仅毕业装" FontSize="10.5"
@@ -181,7 +194,7 @@
                              BorderThickness="0"
                              HorizontalContentAlignment="Stretch"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.VerticalScrollBarVisibility="Visible"
                              ScrollViewer.CanContentScroll="True"
                              ScrollViewer.ScrollChanged="ResultsList_ScrollChanged"
                              VirtualizingPanel.IsVirtualizing="True"
@@ -240,7 +253,7 @@
                                                 <TextBlock Text="{Binding Title}"
                                                            FontSize="12" FontWeight="SemiBold"
                                                            Foreground="{DynamicResource TextPrimaryBrush}"
-                                                           VerticalAlignment="Center" Cursor="Hand"
+                                                           VerticalAlignment="Center" Cursor="{Binding TitleCursor}"
                                                            MouseEnter="EntityLink_MouseEnter" MouseLeave="EntityLink_MouseLeave"/>
                                                 <Button Style="{StaticResource IconBtn}" Width="18" Height="18" Padding="2" Margin="3,0,0,0"
                                                         Visibility="{Binding WikiBtnVisibility}"

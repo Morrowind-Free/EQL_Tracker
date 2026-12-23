@@ -48,7 +48,7 @@ dotnet test EQL_Tracker.sln -c Release
 # Run the overlay app
 dotnet run --project src/EQLTracker.App/EQLTracker.App.csproj -c Release
 
-# Run headless UI smoke test (verifies theme swap, MainWindow, and MiniMapWindow layout)
+# Run headless UI smoke test (verifies Dark/Light theme & accent swap, MainWindow, MiniMapWindow, SettingsWindow, GuideWindow, and DonateWindow)
 src\EQLTracker.App\bin\Release\net8.0-windows\EQL_Tracker.exe --smoke-test
 
 # Package portable ZIP (exe + offline HTML manuals + docs + SHA-256 checksums) into dist/
@@ -62,15 +62,18 @@ pwsh -File scripts/publish.ps1
 
 ## Key Features
 
-- **Automatic Memory Discovery**: Scans `eqgame.exe` PE sections (`.text`, `.rdata`, `.data`) via x64 instruction signatures with a live-memory fallback locator, caching resolved offsets per client build SHA-256.
+- **Automatic Memory Discovery & Self-Healing**: Scans `eqgame.exe` PE sections (`.text`, `.rdata`, `.data`) via x64 instruction signatures with a live-memory fallback locator, caches resolved offsets per client SHA-256, locates `EQWorldData` for Raid/Instance canonical map lookup, and validates every frame (`WorldFrameValidator` + `AutoRelocationMonitor`) to auto-relocate on corruption.
 - **Strictly Read-Only**: Opens `eqgame.exe` exclusively with `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION` (`0x0410`)—never writes memory, injects DLLs, or sends simulated input.
 - **Target Tracking & Per-Zone Presets**:
-  - Track targets by clicking rows, clicking mini-map markers, quick-tracking from search, or adding comma-separated rules (`Exact` or `Contains` mode) even before a mob spawns.
-  - Rules are automatically saved and restored per zone, including pre-zone rules queued before entering a zone.
+  - Track targets by clicking rows, clicking mini-map markers, quick-tracking from search, selecting targets from the EPIC/Race/BiS guide, or adding comma-separated rules (`Exact` or `Contains` mode, `#`/`*` prefix insensitive) even before a mob spawns.
+  - Rules and multi-source annotations (Manual, EPIC, Race, BiS, PH) are automatically saved and restored per zone/instance (`ZoneTrackPresets`), including pre-zone rules queued before entering a zone.
   - Plays a chime when a tracked target transitions from absent to present.
+- **EPIC / Races / BiS Guide & Local Wiki Cache**:
+  - Independent non-activating guide window (`[EPIC]`, `[Races]`, `[BiS]`) with per-class BiS ranking (`Kunark Lv55` / `Classic Lv50`), independent EPIC vs. BiS 16-class filters, race & multi-slot filters, Normal/Raid filtering, placeholder (PH) quick-track chips, `/way` & `/say` chips, and a shortcut to the external EPIC Route Planner (`eql-epic-atlas`).
+  - Polite, rate-limited GZip cache (`eqlegendstools.com` & `eqlwiki.com/api.php`) powering unified non-activating **Live Telemetry + EQL Wiki Hover Cards** (`WikiHoverCardService`) and row context menus (`Open EQL Wiki`, `Track / Untrack`, `Copy /way`, `Copy Name`).
 - **Live Spawn List**: Filter by kind (`NPC` / `Player` / `Pet`), level range, distance range, contain/exclude text, or tracked-only; sort by distance, level, or name; drag to reorder/resize columns; toggle display vs. internal names.
-- **Standalone Mini-Map**: Renders EverQuest `maps/*.txt` geometry and labels across map packs (`Default`, `Brewall`, `Good`, etc.) with zoom, pan, auto-center, optional all-spawn dots, and click-to-track markers.
-- **Overlay Ergonomics**: Non-activating focus behavior (keeps `eqgame.exe` active except when typing in inputs), collapsible mini-bar, Dark/Light themes with adjustable opacity, `en-US` / `zh-CN` UI, adaptive polling intervals, multi-client PID switcher, and system tray integration.
+- **Standalone Mini-Map**: Renders EverQuest `maps/*.txt` geometry and labels across map packs (`Default`, `Brewall`, `Good`, etc.) with zoom, pan, auto-center, optional all-spawn dots, anti-crowding label clustering (`Smart Cluster ×N`, `Nearest Only`, `Compact All`), hover peek, and click-to-track markers.
+- **Overlay Ergonomics & Unified Settings**: Non-activating focus behavior (keeps `eqgame.exe` active except when typing in inputs), collapsible mini pill bar, Dark/Light themes with 8 accent presets + custom `#RRGGBB` HEX and opacity (`35%–98%`), `en-US` / `zh-CN` UI, adaptive polling intervals, multi-client PID switcher, and system tray integration.
 
 ## Solution Layout
 
@@ -79,14 +82,15 @@ EQL_Tracker.sln
 ├── src/
 │   ├── EQLTracker.Core/          # Framework-free core logic (net8.0)
 │   │   ├── Config/               # AppSettings, SettingsStore, FileStorage
+│   │   ├── Data/                 # BisRankingEngine, Epic/Race/BiS parsers, EqlWikiClient, CacheStore, SyncService, ZoneIdentity
 │   │   ├── Localization/         # Bilingual (zh-CN / en-US) strings and direction phrases
-│   │   ├── Map/                  # EverQuest maps/*.txt parser and pack discovery
-│   │   ├── Memory/               # PE32+ parser, signature & fallback locators, SnapshotReader, OffsetCache
+│   │   ├── Map/                  # EverQuest maps/*.txt parser, pack discovery, MiniMapLabelLayout
+│   │   ├── Memory/               # PE32+ parser, signature & fallback locators, SnapshotReader, WorldFrameValidator, OffsetCache
 │   │   ├── Tracking/             # DirectionMath, NameMatcher, TrackSet, FilterSortEngine, RefreshScheduler
-│   │   └── UI/                   # ThemePalettes (Dark / Light color tokens)
+│   │   └── UI/                   # ThemePalettes (Dark/Light + accents) and WindowPlacementMath
 │   └── EQLTracker.App/           # WPF overlay application (net8.0-windows)
-│       ├── Platform/             # Win32ProcessMemory, OverlayFocusBehavior, TrayIconManager, ElevationHelper
-│       └── UI/                   # MainWindow, MiniMapWindow, MiniMapCanvas, TrackerListView, ViewModels, Themes
+│       ├── Platform/             # Win32ProcessMemory, OverlayFocusBehavior, TrayIconManager, ElevationHelper, ChimePlayer
+│       └── UI/                   # MainWindow, MiniMapWindow, MiniMapCanvas, GuideWindow, SettingsWindow, DonateWindow, WikiHoverCardService
 ├── tests/
 │   └── EQLTracker.Tests/         # xUnit test suite
 ├── tools/
@@ -97,10 +101,11 @@ EQL_Tracker.sln
 
 ## Runtime Data
 
-User settings, per-build offset cache, and error logs are stored under `%LOCALAPPDATA%\EQL_Tracker\`:
+User settings, per-build offset cache, optional game-data cache, and error logs are stored under `%LOCALAPPDATA%\EQL_Tracker\`:
 
-- `settings.json` — UI preferences, filters, column layout, and per-zone track presets
+- `settings.json` — UI preferences, filters, column layout, and per-zone track presets (`ZoneTrackPresets`)
 - `offsets-cache.json` — Auto-located memory offsets keyed by `eqgame.exe` SHA-256
+- `cache/` — GZip-compressed EPIC, Race, Zone Index, per-zone BiS (`zones/*.json.gz`), and Wiki summary cache (`manifest.json`, `wiki-entities.json.gz`)
 - `error.log` — Unhandled exception log
 
 ## Contributing & Security

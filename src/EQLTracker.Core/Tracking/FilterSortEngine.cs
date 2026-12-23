@@ -60,7 +60,7 @@ public static class FilterSortEngine
             }
         }
 
-        filtered.Sort(new SpawnRowComparer(settings.NameMode, settings.SortBy, settings.SortAscending, settings.TrackedOnTop, followedIds));
+        filtered.Sort(CreateComparer(settings, followedIds));
         return filtered;
     }
 
@@ -83,13 +83,32 @@ public static class FilterSortEngine
                 filtered.Add(row);
         }
 
-        filtered.Sort(new SpawnRowComparer(settings.NameMode, settings.SortBy, settings.SortAscending, settings.TrackedOnTop, trackedIds));
+        filtered.Sort(CreateComparer(settings, trackedIds));
         return filtered;
     }
 
-    private readonly struct SpawnRowComparer(
-        string nameMode,
-        string sortBy,
+    private static SpawnRowComparer CreateComparer(AppSettings settings, IReadOnlySet<uint>? trackedIds)
+    {
+        var sortField = settings.SortBy switch
+        {
+            "level" => SortField.Level,
+            "name" => SortField.Name,
+            _ => SortField.Distance,
+        };
+        bool useInternal = string.Equals(settings.NameMode, "internal", StringComparison.Ordinal);
+        return new SpawnRowComparer(useInternal, sortField, settings.SortAscending, settings.TrackedOnTop, trackedIds);
+    }
+
+    private enum SortField
+    {
+        Distance = 0,
+        Level = 1,
+        Name = 2,
+    }
+
+    private sealed class SpawnRowComparer(
+        bool useInternalName,
+        SortField sortField,
         bool ascending,
         bool trackedOnTop,
         IReadOnlySet<uint>? trackedIds) : IComparer<SpawnRow>
@@ -107,10 +126,17 @@ public static class FilterSortEngine
                 if (ra != rb) return ra.CompareTo(rb);
             }
 
-            int cmp = sortBy switch
+            int cmp = sortField switch
             {
-                "level" => a.Level.CompareTo(b.Level),
-                "name" => string.Compare(a.Label(nameMode), b.Label(nameMode), StringComparison.OrdinalIgnoreCase),
+                SortField.Level => a.Level.CompareTo(b.Level),
+                SortField.Name => string.Compare(
+                    useInternalName
+                        ? (string.IsNullOrEmpty(a.InternalName) ? a.DisplayName : a.InternalName)
+                        : (string.IsNullOrEmpty(a.DisplayName) ? a.InternalName : a.DisplayName),
+                    useInternalName
+                        ? (string.IsNullOrEmpty(b.InternalName) ? b.DisplayName : b.InternalName)
+                        : (string.IsNullOrEmpty(b.DisplayName) ? b.InternalName : b.DisplayName),
+                    StringComparison.OrdinalIgnoreCase),
                 _ => a.Distance.CompareTo(b.Distance),
             };
             if (!ascending) cmp = -cmp;

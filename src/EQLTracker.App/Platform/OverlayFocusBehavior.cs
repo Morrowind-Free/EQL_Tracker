@@ -72,7 +72,15 @@ public static class OverlayFocusBehavior
                 if (PresentationSource.FromVisual(window)?.CompositionTarget is null) return IntPtr.Zero;
                 if (!TryGetCursorScreenPoint(out var screenPt)) return IntPtr.Zero;
 
-                Point pt = window.PointFromScreen(screenPt);
+                Point pt;
+                try
+                {
+                    pt = window.PointFromScreen(screenPt);
+                }
+                catch (InvalidOperationException)
+                {
+                    return IntPtr.Zero;
+                }
                 var hit = VisualTreeHelper.HitTest(window, pt)?.VisualHit;
                 if (IsTextEntryElement(hit))
                     return IntPtr.Zero;

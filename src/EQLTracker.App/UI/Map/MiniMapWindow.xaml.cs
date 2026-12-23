@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Media3D;
 using System.Windows.Threading;
 using EQLTracker.App.Platform;
 using EQLTracker.Core.Config;
@@ -118,8 +117,11 @@ public partial class MiniMapWindow : Window
                 {
                     var packs = EqMapLoader.DiscoverPacks(gameDir);
                     PackCombo.ItemsSource = packs;
-                    PackCombo.SelectedItem = packs.FirstOrDefault(p => string.Equals(p, _settings.MiniMapPack, StringComparison.OrdinalIgnoreCase))
-                                             ?? packs[0];
+                    if (packs.Count > 0)
+                    {
+                        PackCombo.SelectedItem = packs.FirstOrDefault(p => string.Equals(p, _settings.MiniMapPack, StringComparison.OrdinalIgnoreCase))
+                                                 ?? packs[0];
+                    }
                 }
                 finally
                 {
@@ -139,12 +141,22 @@ public partial class MiniMapWindow : Window
                         {
                             var packs = t.Result;
                             PackCombo.ItemsSource = packs;
-                            PackCombo.SelectedItem = packs.FirstOrDefault(p => string.Equals(p, _settings.MiniMapPack, StringComparison.OrdinalIgnoreCase))
-                                                     ?? packs[0];
+                            if (packs.Count > 0)
+                            {
+                                PackCombo.SelectedItem = packs.FirstOrDefault(p => string.Equals(p, _settings.MiniMapPack, StringComparison.OrdinalIgnoreCase))
+                                                         ?? packs[0];
+                            }
                         }
                         finally
                         {
                             _syncing = false;
+                        }
+                        if (IsVisible &&
+                            _latestSnapshot is { State: TrackerConnectionState.Connected } cur &&
+                            PackCombo.SelectedItem is string sel &&
+                            !string.Equals(sel, _loadedPack, StringComparison.OrdinalIgnoreCase))
+                        {
+                            Update(cur);
                         }
                     });
                 }, TaskScheduler.Default);
@@ -185,12 +197,13 @@ public partial class MiniMapWindow : Window
                 string mzf = snap.MapZoneFile;
                 _ = Task.Run(() => _mapLoader.LoadZone(gDir, pack, zf, mzf)).ContinueWith(t =>
                 {
-                    if (t.IsFaulted || _allowClose) return;
+                    if (_allowClose) return;
+                    EqMapData? loaded = t.IsFaulted ? null : t.Result;
                     Dispatcher.BeginInvoke(() =>
                     {
                         if (_allowClose || mapGen != _mapLoadGen) return;
                         _isMapLoading = false;
-                        _currentMap = t.Result;
+                        _currentMap = loaded;
                         if (IsVisible && _latestSnapshot is { State: TrackerConnectionState.Connected } cur)
                         {
                             bool loadedHasMap = _currentMap is not null && !_currentMap.IsEmpty;
@@ -238,6 +251,7 @@ public partial class MiniMapWindow : Window
     public void ForceClose()
     {
         _allowClose = true;
+        _geometryTimer.Stop();
         Close();
     }
 
