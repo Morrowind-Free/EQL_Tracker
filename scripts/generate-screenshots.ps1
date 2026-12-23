@@ -20,7 +20,11 @@ $expected = @(
     'minimap-annotated-en.png',
     'minimap-annotated-zh.png',
     'themes-and-minibar-en.png',
-    'themes-and-minibar-zh.png'
+    'themes-and-minibar-zh.png',
+    'guide-annotated-en.png',
+    'guide-annotated-zh.png',
+    'settings-annotated-en.png',
+    'settings-annotated-zh.png'
 )
 
 foreach ($file in $expected) {

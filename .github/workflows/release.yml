@@ -10,6 +10,10 @@ on:
         description: 'Release version (optional, e.g. 1.0.0; defaults to Directory.Build.props)'
         required: false
         default: ''
+      keep_tags:
+        description: 'Comma-separated old release tags to keep (e.g. v1.1.0,v1.0.1); leave empty to keep only latest'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -33,23 +37,85 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($v) -and '${{ github.ref_type }}' -eq 'tag') {
             $v = '${{ github.ref_name }}'
           }
-          $v = $v.TrimStart('v', 'V')
+          if ([string]::IsNullOrWhiteSpace($v)) {
+            [xml]$propsXml = Get-Content -LiteralPath 'Directory.Build.props' -Encoding UTF8
+            $v = $propsXml.Project.PropertyGroup.Version
+          }
+          $v = $v.Trim().TrimStart('v', 'V')
+          if ([string]::IsNullOrWhiteSpace($v)) {
+            throw "Could not resolve release version."
+          }
           echo "version=$v" >> $env:GITHUB_OUTPUT
+          echo "tag=v$v" >> $env:GITHUB_OUTPUT
 
       - name: Build, Test & Package ZIP
         shell: pwsh
         run: |
-          if ([string]::IsNullOrWhiteSpace('${{ steps.ver.outputs.version }}')) {
-            pwsh -File scripts/publish.ps1
-          } else {
-            pwsh -File scripts/publish.ps1 -Version '${{ steps.ver.outputs.version }}'
-          }
+          pwsh -File scripts/publish.ps1 -Version '${{ steps.ver.outputs.version }}'
 
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          make_latest: true
           generate_release_notes: true
           files: |
             dist/EQL_Tracker-v*-win-x64.zip
             dist/EQL_Tracker-v*-win-x64.zip.sha256
             dist/SHA256SUMS.txt
+
+      - name: Prune Old Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_TAG: ${{ steps.ver.outputs.tag }}
+          KEEP_TAGS_INPUT: ${{ github.event.inputs.keep_tags }}
+          KEEP_TAGS_VAR: ${{ vars.KEEP_RELEASE_TAGS }}
+        run: |
+          $keep = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          $addTag = {
+            param([string]$raw)
+            if ([string]::IsNullOrWhiteSpace($raw)) { return }
+            $norm = $raw.Trim().TrimStart('v', 'V')
+            if ($norm.Length -gt 0) {
+              [void]$keep.Add($norm)
+              [void]$keep.Add("v$norm")
+            }
+            [void]$keep.Add($raw.Trim())
+          }
+
+          & $addTag $env:CURRENT_TAG
+          foreach ($rawList in @($env:KEEP_TAGS_INPUT, $env:KEEP_TAGS_VAR)) {
+            if ([string]::IsNullOrWhiteSpace($rawList)) { continue }
+            foreach ($token in ($rawList -split '[,;\s]+')) {
+              & $addTag $token
+            }
+          }
+
+          $lines = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | @json'
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to list GitHub releases (exit $LASTEXITCODE)."
+          }
+
+          foreach ($line in $lines) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            $rel = $line | ConvertFrom-Json
+            if ($rel.draft -eq $true -or [string]::IsNullOrWhiteSpace($rel.tag_name)) { continue }
+
+            $tag = [string]$rel.tag_name
+            $body = [string]$rel.body
+            if ($keep.Contains($tag)) {
+              Write-Host "Keeping release $tag"
+              continue
+            }
+            if (-not [string]::IsNullOrWhiteSpace($body) -and $body -match '(?i)\[keep-release\]') {
+              Write-Host "Keeping release $tag (pinned via [keep-release])"
+              continue
+            }
+
+            Write-Host "Deleting old release $tag..."
+            gh release delete $tag --repo $env:GITHUB_REPOSITORY --yes
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to delete old release $tag (exit $LASTEXITCODE)."
+            }
+          }

@@ -147,7 +147,7 @@ Look at the **status dot** next to the title in the top-left corner:
 
 | Match Mode | Example Rule | Matches | When to Use |
 | :--- | :--- | :--- | :--- |
-| **Exact (Default)** | `a lion` | `a lion`, `a_lion01`, `A Lion 02` (case, underscore, and trailing-digit insensitive) | Specific named or quest spawns—**will NOT false-match `a lioness`** |
+| **Exact (Default)** | `a lion` | `a lion`, `a_lion01`, `#a lion`, `A Lion 02` (normalizes `#`/`*` prefixes, backticks/apostrophes, underscores, and trailing digits) | Specific named or quest spawns—**will NOT false-match `a lioness`** |
 | **Contains** | `cyclops` | `a cyclops`, `a_cyclops03`, `ancient cyclops` | Broad family camping or partial names (shown with a `~` prefix) |
 
 ### Per-Zone Auto-Memory & Chime
@@ -189,11 +189,15 @@ All directions are calculated **relative to your character's current facing**, s
 
 Click **`EPIC`**, **`Races`**, or **`BiS`** above the search bar to open the non-activating **EQL Quest & BiS Guide** window. Each button dynamically displays the number of entries in your current zone (plus `★N` if any are tracked).
 
-- **Auto Zone & Instance Context**: Automatically detects your current zone and defaults the instance filter to **Normal** or **Raid** (`All Zones` lets you browse across the entire world).
-- **EPIC Tab**: Filter independently across all 16 classes, check any step to add annotated tracking (`[EPIC·CLS]`), click **`+ PH: <name>`** chips to track placeholders, copy `/way` or `/say` commands in one click, or click **Route Planner** to open the external multi-class EPIC route planner (`eql-epic-atlas`).
-- **Races Tab**: Filter by the 16 EQL race unlock quests, inspect route steps, and track required NPCs or turn-in targets directly.
-- **BiS Tab**: Switch between **`Kunark Lv55`** (default, includes evergreen Classic items) and **`Classic Lv50`** scoring eras, toggle **`BiS Only`**, filter by **16 Classes** and **Slot** (supports multi-slot gear), and toggle between **`By Mob`** and **`By Item`** views.
-- **Local Wiki Cache & On-Demand Fetch**: When **Background cache sync** is enabled in Settings, EQL Tracker politely warms local GZip caches in the background (prioritizing your current zone and endgame zones) and lets you manually sync or clear caches at any time.
+![EPIC / Races / BiS Guide & BiS Ranking](images/guide-annotated-en.png)
+
+- **① Mode Tabs (`EPIC` / `Races` / `BiS`)**: Switch freely between class Epic chains, 16 race unlock routes, and ranked BiS item drops.
+- **② Zone Context, Normal/Raid & Cache Controls**: Automatically detects your current zone and defaults the instance filter to **Normal** or **Raid**. Toggle **`All Zones`** to search across the entire world, click **`Sync Zone`** to fetch live data for the current zone, or click **`Clear Tab`** to clear tracks created from that tab.
+- **③ Route Planner & Independent 16-Class Filter**: On the **EPIC** tab, click **`Route Planner`** to open the external multi-class planner (`eql-epic-atlas`), and use the 16-class chips to filter Epic steps (persisted independently in `GuideEpicSelectedClasses`). On the **Races** tab, filter across all 16 race unlock quests.
+- **④ Interactive Cards, `+ PH` & Command Chips**: Check any entry to add annotated tracking (e.g. `[EPIC·MAG]`, `[BiS]`), click item chips or entity titles to inspect/open EQL Wiki pages, click **`+ PH: <name>`** chips to track placeholders directly, or click **`/way`** / **`/say`** chips to copy commands.
+- **⑤ BiS Era, `BiS Only` & Grouping**: On the **BiS** tab, switch between **`Kunark Lv55`** (default, retains evergreen Classic gear) and **`Classic Lv50`** scoring eras, toggle **`BiS Only`**, and switch between **`By Mob`** and **`By Item`** layouts.
+- **⑥ Independent BiS Class Filter & Multi-Slot Dropdown**: Filter **BiS** independently across 16 classes (`GuideBisSelectedClasses`) and narrow by equipment slot (including multi-slot items).
+- **Local Wiki Cache & On-Demand Fetch**: When **Background cache sync** is enabled in Settings, EQL Tracker politely warms local GZip caches in the background (prioritizing your current zone and endgame zones) and enriches hover cards with **Fetch Wiki** on-demand fallback.
 
 ---
 
@@ -238,10 +242,15 @@ In **Settings**, you can choose how tracked target labels render on the mini-map
 
 - **Non-Activating Focus**: Clicking buttons, rows, or dragging any overlay window never steals focus from `eqgame.exe`. Focus activates only when clicking inside a text box or dropdown, and pressing <kbd>Enter</kbd> or <kbd>Esc</kbd> returns focus to the game.
 - **Collapsed Mini Pill & Adaptive Polling**: Double-click the header (or click ▲) to fold into a compact single-line pill showing your zone and nearest tracked target. When collapsed with no tracked targets (with **Pause when collapsed** enabled), polling automatically pauses to save CPU.
-- **Unified Settings Window (⚙️)**:
-  - **Appearance**: Switch between **Dark** and **Light** themes, pick from **8 accent presets** or enter a custom `#RRGGBB` hex color, adjust background opacity (`35% – 98%`), toggle **English / 简体中文**, and show/hide the Donate button.
-  - **Connection, Memory & Refresh**: View current PID/build/offset source, trigger **Re-locate Memory**, configure **Adaptive refresh**, **Pause when collapsed**, and mini-map label mode/font size.
-  - **Local Cache & Wiki Sync**: Toggle **Background cache sync**, view cache size & counts, or manually run **Full Sync**, **Current Zone**, **EPIC Only**, **Races Only**, **BiS Only**, **Wiki Details**, **Cancel**, or **Clear Cache**.
+
+![Unified Settings Overview](images/settings-annotated-en.png)
+
+- **Unified Settings Window (⚙️, Areas ① – ⑤)**:
+  - **① Theme & Bilingual UI**: Switch **Dark** / **Light** themes and **English** / **简体中文** instantly.
+  - **② Accents, Opacity & Donate**: Choose from **8 accent presets** (`Default`, `Gold`, `Sky`, `Emerald`, `Violet`, `Crimson`, `Amber`, `Teal`) or enter a custom `#RRGGBB` hex color, adjust background opacity (`35% – 98%`), and show/hide the top-bar Donate popover button.
+  - **③ Telemetry, Re-locate & Polling**: View current PID / client build / offset source (`pe-sig`, `cache`, or `fallback`), run **Re-locate Memory**, and configure **Adaptive refresh** and **Pause when collapsed**.
+  - **④ Mini-Map Label Controls**: Choose `Smart Cluster` (`×N` clustering), `Nearest Only`, or `Compact All`, and adjust label font size (`8.5 – 12`).
+  - **⑤ Local Cache & Wiki Sync**: Toggle **Background cache sync**, inspect cache size & entry counts, or trigger **Full Sync**, **Current Zone**, **EPIC Only**, **Races Only**, **BiS Only**, **Wiki Details**, **Cancel**, or **Clear Cache**.
 - **Multi-Client Switcher**: When multiple `eqgame.exe` instances are running, a **PID dropdown** appears in the header so you can switch clients cleanly.
 - **System Tray Menu**: Double-click the tray icon to show/hide the overlay, or right-click for **Show / Hide**, **Toggle Mini-Map**, **Toggle Light / Dark**, **Re-locate Memory**, **Reset Window Position**, and **Exit**.
 
@@ -253,9 +262,15 @@ All user data is stored under:
 
 ```text
 %LOCALAPPDATA%\EQL_Tracker\
-├── settings.json       # Language, theme, accent, opacity, window geometry, column layout, and ZoneTrackPresets
-├── offsets-cache.json  # Auto-located memory offsets keyed by eqgame.exe SHA-256
-├── cache/              # Optional GZip-compressed EPIC, Race, Zone Index, BiS (zones/*.json.gz), and Wiki cache
+├── settings.json       # Language, theme, accent, opacity, window geometry, column layout, guide filters, and ZoneTrackPresets
+├── offsets-cache.json  # Auto-located memory offsets (Schema v2) keyed by eqgame.exe SHA-256
+├── cache/              # Optional GZip local cache
+│   ├── manifest.json         # Cache manifest (Schema v3) & sync timestamps
+│   ├── epic.json.gz          # Class Epic steps
+│   ├── races.json.gz         # 16 race unlock routes
+│   ├── zones-index.json.gz   # Canonical zone metadata & era flags
+│   ├── wiki-entities.json.gz # Cached NPC & Item Wiki summaries
+│   └── zones/*.json.gz       # Per-zone BiS drop tables
 └── error.log           # Unhandled exception log (created only if an error occurs)
 ```
 

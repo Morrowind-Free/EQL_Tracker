@@ -51,21 +51,35 @@ dotnet run --project src/EQLTracker.App/EQLTracker.App.csproj -c Release
 # 运行无头 UI 冒烟测试（验证主题/强调色切换、主窗口、小地图、设置、Guide 与捐赠子窗口）
 src\EQLTracker.App\bin\Release\net8.0-windows\EQL_Tracker.exe --smoke-test
 
+# 重新生成全部 14 张中英双语文档插图（docs/images/*.png）
+pwsh -File scripts/generate-screenshots.ps1
+
 # 打包便携版 ZIP（含独立 exe、离线 HTML 说明书、文档与 SHA-256 校验，输出到 dist/）
 pwsh -File scripts/publish.ps1
 ```
 
 ## 图文使用说明书
 
-- **[使用说明书（简体中文）](docs/USER_GUIDE.zh-CN.md)** —— 面向玩家的完整图文指南，包含功能分区注解、蹲守技巧与方位罗盘图解。
+- **[使用说明书（简体中文）](docs/USER_GUIDE.zh-CN.md)** —— 面向玩家的完整图文指南，包含功能分区注解、联动指南、蹲守技巧与方位罗盘图解。
 - **[User Guide (English)](docs/USER_GUIDE.en.md)** —— Complete illustrated player manual in English.
+
+### 核心模块图览
+
+<details>
+<summary>展开预览：EPIC / 种族 / BiS 联动窗与统一设置面板</summary>
+
+![EPIC / 种族 / BiS 联动窗功能图解](docs/images/guide-annotated-zh.png)
+
+![统一设置与本地缓存同步图解](docs/images/settings-annotated-zh.png)
+
+</details>
 
 ## 核心特性
 
 - **全自动内存定位与自愈校验**：通过 x64 指令特征扫描 `eqgame.exe` PE 段（`.text`、`.rdata`、`.data`），并配备运行时回退扫描器与按客户端 SHA-256 偏移缓存；自动读取 `EQWorldData` 识别 Raid/副本权威地图名，并通过逐帧校验（`WorldFrameValidator` + `AutoRelocationMonitor`）在异常时自动重定位。
 - **严格只读安全承诺**：仅使用 `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION`（`0x0410`）打开游戏进程——绝不写内存、绝不注入 DLL、绝不发送模拟按键。
 - **目标蹲守与按区域/副本记忆**：
-  - 支持点击列表行、点击小地图点位、搜索快捷添加、在 EPIC/种族/BiS 联动窗一键勾选，或通过 `+ 跟踪` 抽屉批量添加逗号分隔规则（支持 **精准** / **包含** 模式，自动兼容 `#`/`*` 前缀），未刷出也可提前蹲守。
+  - 支持点击列表行、点击小地图点位、搜索快捷添加、在 EPIC/种族/BiS 联动窗一键勾选，或通过 `+ 跟踪` 抽屉批量添加逗号分隔规则（支持 **精准** / **包含** 模式，自动规范化 `#`/`*` 前缀、反引号/弯引号、下划线与末尾数字），未刷出也可提前蹲守。
   - 每个区域/副本（Normal vs. Raid）的跟踪规则与多来源注释（手动、EPIC、种族、BiS、PH）自动保存与恢复，进区前队列也会自动合并。
   - 目标从「未刷出」变为「刷出」时自动播放提示音。
 - **EPIC / 种族 / BiS 毕业装联动与 Wiki 悬停面板**：
@@ -105,7 +119,7 @@ EQL_Tracker.sln
 
 - `settings.json` —— 界面偏好、筛选条件、列布局与各区域跟踪预设（`ZoneTrackPresets`）
 - `offsets-cache.json` —— 按 `eqgame.exe` SHA-256 缓存的自动定位偏移
-- `cache/` —— GZip 压缩的 EPIC、种族、区域索引、分区域 BiS（`zones/*.json.gz`）及 Wiki 摘要缓存（`manifest.json`、`wiki-entities.json.gz`）
+- `cache/` —— GZip 压缩的 EPIC（`epic.json.gz`）、种族（`races.json.gz`）、区域索引（`zones-index.json.gz`）、分区域 BiS（`zones/*.json.gz`）及 Wiki 摘要缓存（`manifest.json`、`wiki-entities.json.gz`）
 - `error.log` —— 未捕获异常日志
 
 ## 参与贡献与安全政策

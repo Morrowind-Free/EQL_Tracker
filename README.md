@@ -51,6 +51,9 @@ dotnet run --project src/EQLTracker.App/EQLTracker.App.csproj -c Release
 # Run headless UI smoke test (verifies Dark/Light theme & accent swap, MainWindow, MiniMapWindow, SettingsWindow, GuideWindow, and DonateWindow)
 src\EQLTracker.App\bin\Release\net8.0-windows\EQL_Tracker.exe --smoke-test
 
+# Regenerate all 14 bilingual documentation screenshots (docs/images/*.png)
+pwsh -File scripts/generate-screenshots.ps1
+
 # Package portable ZIP (exe + offline HTML manuals + docs + SHA-256 checksums) into dist/
 pwsh -File scripts/publish.ps1
 ```
@@ -60,12 +63,23 @@ pwsh -File scripts/publish.ps1
 - **[User Guide (English)](docs/USER_GUIDE.en.md)** — Complete player manual with annotated screenshots & compass diagrams.
 - **[使用说明书 (简体中文)](docs/USER_GUIDE.zh-CN.md)** — 图文并茂的中文玩家说明书。
 
+### Feature Snapshots
+
+<details>
+<summary>Preview: EPIC / Races / BiS Guide &amp; Unified Settings</summary>
+
+![EPIC, Races and BiS Guide Overview](docs/images/guide-annotated-en.png)
+
+![Unified Settings and Cache Sync Overview](docs/images/settings-annotated-en.png)
+
+</details>
+
 ## Key Features
 
 - **Automatic Memory Discovery & Self-Healing**: Scans `eqgame.exe` PE sections (`.text`, `.rdata`, `.data`) via x64 instruction signatures with a live-memory fallback locator, caches resolved offsets per client SHA-256, locates `EQWorldData` for Raid/Instance canonical map lookup, and validates every frame (`WorldFrameValidator` + `AutoRelocationMonitor`) to auto-relocate on corruption.
 - **Strictly Read-Only**: Opens `eqgame.exe` exclusively with `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION` (`0x0410`)—never writes memory, injects DLLs, or sends simulated input.
 - **Target Tracking & Per-Zone Presets**:
-  - Track targets by clicking rows, clicking mini-map markers, quick-tracking from search, selecting targets from the EPIC/Race/BiS guide, or adding comma-separated rules (`Exact` or `Contains` mode, `#`/`*` prefix insensitive) even before a mob spawns.
+  - Track targets by clicking rows, clicking mini-map markers, quick-tracking from search, selecting targets from the EPIC/Race/BiS guide, or adding comma-separated rules (`Exact` or `Contains` mode; normalizes `#`/`*` prefixes, backticks/curly apostrophes, underscores, and trailing digits) even before a mob spawns.
   - Rules and multi-source annotations (Manual, EPIC, Race, BiS, PH) are automatically saved and restored per zone/instance (`ZoneTrackPresets`), including pre-zone rules queued before entering a zone.
   - Plays a chime when a tracked target transitions from absent to present.
 - **EPIC / Races / BiS Guide & Local Wiki Cache**:
@@ -105,7 +119,7 @@ User settings, per-build offset cache, optional game-data cache, and error logs 
 
 - `settings.json` — UI preferences, filters, column layout, and per-zone track presets (`ZoneTrackPresets`)
 - `offsets-cache.json` — Auto-located memory offsets keyed by `eqgame.exe` SHA-256
-- `cache/` — GZip-compressed EPIC, Race, Zone Index, per-zone BiS (`zones/*.json.gz`), and Wiki summary cache (`manifest.json`, `wiki-entities.json.gz`)
+- `cache/` — GZip-compressed EPIC (`epic.json.gz`), Race (`races.json.gz`), Zone Index (`zones-index.json.gz`), per-zone BiS (`zones/*.json.gz`), and Wiki summary cache (`manifest.json`, `wiki-entities.json.gz`)
 - `error.log` — Unhandled exception log
 
 ## Contributing & Security

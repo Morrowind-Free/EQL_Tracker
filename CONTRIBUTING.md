@@ -38,7 +38,7 @@ dotnet test EQL_Tracker.sln -c Release
 src\EQLTracker.App\bin\Release\net8.0-windows\EQL_Tracker.exe --smoke-test
 ```
 
-If your PR changes the UI layout or adds visual features, regenerate the documentation screenshots:
+If your PR changes the UI layout or adds visual features, regenerate all 14 bilingual documentation screenshots:
 
 ```powershell
 pwsh -File scripts/generate-screenshots.ps1

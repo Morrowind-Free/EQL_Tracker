@@ -112,7 +112,7 @@ public partial class MainWindow : Window
     private (double? Ratio, int Cur, int Max, double Width) _hpBarMemo = (null, int.MinValue, int.MinValue, -1);
     private (double? Ratio, int Cur, int Max, double Width) _mpBarMemo = (null, int.MinValue, int.MinValue, -1);
 
-    public MainWindow(SettingsStore settingsStore, AppSettings settings, bool smokeTestMode = false)
+    public MainWindow(SettingsStore settingsStore, AppSettings settings, bool smokeTestMode = false, GameDataCacheStore? cacheStore = null)
     {
         InitializeComponent();
 
@@ -125,7 +125,7 @@ public partial class MainWindow : Window
         _lastAppliedOpacity = _settings.BackgroundOpacity;
         _latestBgCacheEnabled = _settings.BackgroundCacheEnabled;
 
-        _cacheStore = new GameDataCacheStore();
+        _cacheStore = cacheStore ?? new GameDataCacheStore();
         _syncService = new GameDataSyncService(_cacheStore);
         _hoverService = new WikiHoverCardService(_cacheStore, _syncService);
         _hoverService.SetLanguage(_settings.Language);
@@ -2248,6 +2248,7 @@ public partial class MainWindow : Window
         }
 
         ApplyCollapsedState(collapsed, saveGeometry: false);
+        _cacheVersion++;
         RenderSnapshot(snapshot);
         UpdateLayout();
         if (!collapsed && snapshot.State == TrackerConnectionState.Connected)

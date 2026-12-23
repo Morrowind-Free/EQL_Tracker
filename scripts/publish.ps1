@@ -85,14 +85,18 @@ real-time mini-map for EverQuest Legends.
 1. Double-click EQL_Tracker.exe to launch (no .NET install needed).
 2. Launch EverQuest Legends (eqgame.exe).
 3. Open User_Guide.html in your browser for the full illustrated manual.
-4. Settings & per-zone presets are saved in:
+4. Click [EPIC], [Races], or [BiS] to browse quests/BiS gear, hover entries
+   for Live Telemetry + EQL Wiki cards, and customize themes in Settings.
+5. Settings, per-zone presets & optional GZip Wiki cache are saved in:
    %LOCALAPPDATA%\EQL_Tracker\
 
 [简体中文快速开始]
 1. 直接双击 EQL_Tracker.exe 运行（无需安装 .NET 运行库）。
 2. 启动 EverQuest Legends (eqgame.exe)，先后顺序均可。
 3. 用浏览器打开「使用说明书.html」查看完整图文说明书。
-4. 配置文件与各区域跟踪记忆自动保存于：
+4. 点击 [EPIC]、[种族]、[BiS] 打开联动指南与毕业装榜单，鼠标悬停可看
+   实时遥测与 EQL Wiki 详情卡，并在设置面板自定义主题色与缓存同步。
+5. 配置文件、各区域跟踪记忆与可选 Wiki 缓存自动保存于：
    %LOCALAPPDATA%\EQL_Tracker\
 
 [Safety / 安全承诺]
