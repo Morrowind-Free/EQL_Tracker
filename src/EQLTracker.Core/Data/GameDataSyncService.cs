@@ -597,9 +597,7 @@ public sealed class GameDataSyncService : IDisposable
 
         if (!string.IsNullOrEmpty(html))
         {
-            await ThrottleAsync(300, ct).ConfigureAwait(false);
-            var wikiDrops = await EqlWikiClient.FetchZoneDropsAsync(_http, wikiZoneTitle, ct).ConfigureAwait(false);
-            var (bisItems, itemSummaries) = BisZoneParser.ParseZonePage(html, zoneName, slug, hasRaidFlag, wikiDrops, indexEra, canonicalKey);
+            var (bisItems, itemSummaries) = BisZoneParser.ParseZonePage(html, zoneName, slug, hasRaidFlag, wikiDropInstances: null, indexEra, canonicalKey);
             _store.SaveZoneBis(canonicalKey, bisItems, itemSummaries, flushManifestImmediately: flushImmediately);
         }
         else if (!_store.HasNonEmptyBisForZone(canonicalKey) &&

@@ -50,9 +50,9 @@ public static partial class ZoneAliasRegistry
         new("northkarana", "Northern Plains of Karana", "north-karana", "Northern Plains of Karana", false, "north karana", "northern plains of karana"),
         new("eastkarana", "Eastern Plains of Karana", "east-karana", "Eastern Plains of Karana", false, "east karana", "eastern plains of karana"),
         new("southkarana", "Southern Plains of Karana", "south-karana", "Southern Plains of Karana", false, "south karana", "southern plains of karana"),
-        new("paw", "Infected Paw", "infected-paw", "Infected Paw", false, "lair of the splitpaw", "splitpaw", "infected paw"),
+        new("paw", "Infected Paw", "splitpaw-lair", "Infected Paw", false, "lair of the splitpaw", "splitpaw", "infected paw", "splitpaw lair", "splitpaw-lair"),
         new("highpass", "Highpass Hold", "highpass-hold", "Highpass Hold", false, "highpass", "highpass hold"),
-        new("highkeep", "Highkeep", "highkeep", "Highkeep", false, "high keep", "highkeep"),
+        new("highkeep", "Highkeep", "highpass-keep", "Highkeep", false, "high keep", "highkeep", "highpass keep", "highpass-keep"),
         new("kithicor", "Kithicor Forest", "kithicor-forest", "Kithicor Forest", false, "kithicor", "kithicor forest"),
         new("commons", "West Commonlands", "west-commonlands", "West Commonlands", false, "west commonlands", "commonlands"),
         new("ecommons", "East Commonlands", "east-commonlands", "East Commonlands", false, "east commonlands"),
@@ -74,15 +74,15 @@ public static partial class ZoneAliasRegistry
         new("oasis", "Oasis of Marr", "oasis-of-marr", "Oasis of Marr", false, "oasis", "oasis of marr"),
         new("innothule", "Innothule Swamp", "innothule-swamp", "Innothule Swamp", false, "innothule", "innothule swamp"),
         new("grobb", "Grobb", "grobb", "Grobb", false, "grobb"),
-        new("feerrott", "The Feerrott", "the-feerrott", "The Feerrott", false, "feerrott", "the feerrott"),
+        new("feerrott", "The Feerrott", "feerrott", "The Feerrott", false, "feerrott", "the feerrott", "the-feerrott"),
         new("oggok", "Oggok", "oggok", "Oggok", false, "oggok"),
-        new("cazicthule", "Cazic Thule", "cazic-thule", "Cazic Thule (Zone)", false, "cazic thule", "cazic-thule", "lost temple of cazic-thule"),
+        new("cazicthule", "Cazic Thule", "temple-of-cazic-thule", "Cazic Thule (Zone)", false, "cazic thule", "cazic-thule", "temple of cazic-thule", "temple-of-cazic-thule", "lost temple of cazic-thule"),
         new("guktop", "Upper Guk", "upper-guk", "Upper Guk", false, "upper guk", "guk"),
         new("gukbottom", "Lower Guk", "lower-guk", "Lower Guk", false, "lower guk", "ruins of old guk"),
         new("lakerathe", "Lake Rathetear", "lake-rathetear", "Lake Rathetear", false, "lake rathe", "lake rathetear"),
         new("rathemtn", "Rathe Mountains", "rathe-mountains", "Rathe Mountains", false, "rathe mountains"),
         new("arena", "The Arena", "the-arena", "The Arena", false, "the arena", "arena"),
-        new("runnyeye", "Clan Runnyeye", "clan-runnyeye", "Clan Runnyeye", false, "runnyeye", "clan runnyeye", "runnyeye citadel"),
+        new("runnyeye", "Clan Runnyeye", "runnyeye", "Clan Runnyeye", false, "runnyeye", "clan runnyeye", "clan-runnyeye", "runnyeye citadel"),
         new("beholder", "Gorge of King Xorbb", "gorge-of-king-xorbb", "Gorge of King Xorbb", false, "gorge of king xorbb", "beholder's maze"),
         new("misty", "Misty Thicket", "misty-thicket", "Misty Thicket", false, "misty thicket"),
         new("rivervale", "Rivervale", "rivervale", "Rivervale", false, "rivervale"),
@@ -94,7 +94,7 @@ public static partial class ZoneAliasRegistry
         new("felwithea", "Northern Felwithe", "northern-felwithe", "Felwithe", false, "north felwithe", "northern felwithe"),
         new("felwitheb", "Southern Felwithe", "southern-felwithe", "Felwithe", false, "south felwithe", "southern felwithe"),
         new("crushbone", "Crushbone", "crushbone", "Crushbone", false, "crushbone", "clan crushbone"),
-        new("mistmoore", "Castle Mistmoore", "castle-mistmoore", "Castle Mistmoore", false, "mistmoore", "castle mistmoore"),
+        new("mistmoore", "Castle Mistmoore", "mistmoore-castle", "Castle Mistmoore", false, "mistmoore", "castle mistmoore", "mistmoore castle", "mistmoore-castle"),
         new("butcher", "Butcherblock Mountains", "butcherblock-mountains", "Butcherblock Mountains", false, "butcherblock", "butcherblock mountains"),
         new("kaladima", "South Kaladim", "south-kaladim", "Kaladim", false, "south kaladim"),
         new("kaladimb", "North Kaladim", "north-kaladim", "Kaladim", false, "north kaladim"),
@@ -110,7 +110,7 @@ public static partial class ZoneAliasRegistry
         new("erudnint", "Erudin Palace", "erudin-palace", "Erudin", false, "erudin palace"),
         new("erudsxing", "Erud's Crossing", "eruds-crossing", "Erud's Crossing", false, "erud's crossing"),
         new("tox", "Toxxulia Forest", "toxxulia-forest", "Toxxulia Forest", false, "toxxulia", "toxxulia forest"),
-        new("kerraridge", "Kerra Isle", "kerra-isle", "Kerra Isle", false, "kerra", "kerra isle", "kerra ridge"),
+        new("kerraridge", "Kerra Isle", "kerra-island", "Kerra Isle", false, "kerra", "kerra isle", "kerra ridge", "kerra island", "kerra-island"),
         new("paineel", "Paineel", "paineel", "Paineel", false, "paineel"),
         new("hole", "The Ruins of Old Paineel", "the-hole", "The Hole", false, "the hole", "old paineel", "ruins of old paineel"),
         new("warrens", "The Warrens", "the-warrens", "The Warrens", false, "warrens", "the warrens"),
@@ -131,12 +131,12 @@ public static partial class ZoneAliasRegistry
         new("lakeofillomen", "Lake of Ill Omen", "lake-of-ill-omen", "Lake of Ill Omen", false, "lake of ill omen"),
         new("warslikswood", "Warsliks Woods", "warsliks-woods", "Warsliks Woods", false, "warsliks woods", "warsliks wood"),
         new("dalnir", "Crypt of Dalnir", "crypt-of-dalnir", "Dalnir", false, "dalnir", "crypt of dalnir"),
-        new("dreadlands", "The Dreadlands", "the-dreadlands", "Dreadlands", false, "dreadlands", "the dreadlands"),
+        new("dreadlands", "The Dreadlands", "dreadlands", "Dreadlands", false, "dreadlands", "the dreadlands", "the-dreadlands"),
         new("karnor", "Karnor's Castle", "karnors-castle", "Karnor's Castle", false, "karnor's castle", "karnor"),
         new("frontiermtns", "Frontier Mountains", "frontier-mountains", "Frontier Mountains", false, "frontier mountains"),
         new("droga", "Temple of Droga", "temple-of-droga", "Temple of Droga", false, "droga", "temple of droga"),
         new("nurga", "Mines of Nurga", "mines-of-nurga", "Mines of Nurga", false, "nurga", "mines of nurga"),
-        new("burningwood", "The Burning Wood", "burning-wood", "Burning Wood", false, "burning woods", "burning wood", "the burning wood"),
+        new("burningwood", "The Burning Wood", "burning-woods", "Burning Wood", false, "burning woods", "burning wood", "the burning wood", "burning-wood"),
         new("chardok", "Chardok", "chardok", "Chardok", false, "chardok"),
         new("skyfire", "Skyfire Mountains", "skyfire-mountains", "Skyfire Mountains", false, "skyfire", "skyfire mountains"),
         new("veeshan", "Veeshan's Peak", "veeshans-peak", "Veeshan's Peak", true, "veeshan's peak", "veeshan"),
@@ -146,10 +146,11 @@ public static partial class ZoneAliasRegistry
         new("sebilis", "Old Sebilis", "sebilis", "Old Sebilis", false, "sebilis", "old sebilis", "ruins of sebilis"),
         new("overthere", "The Overthere", "the-overthere", "The Overthere", false, "overthere", "the overthere"),
         new("charasis", "Howling Stones", "charasis", "Charasis", false, "charasis", "howling stones"),
-        new("firiona", "Firiona Vie", "firiona-vie", "Firiona Vie", false, "firiona vie"),
+        new("firiona", "Tomar's Terrorfields", "tomars-terrorfields", "Tomar's Terrorfields", false, "tomar's terrorfields", "tomars terrorfields", "terrorfields", "firiona vie", "firiona-vie"),
         new("timorous", "Timorous Deep", "timorous-deep", "Timorous Deep", false, "timorous deep"),
 
         // EQL Custom / Velious
+        new("newsebilisexpedition", "New Sebilis Expedition", "new-sebilis-expedition", "New Sebilis Expedition", false, "new sebilis expedition", "new-sebilis-expedition", "new_sebilis_expedition"),
         new("lakenerius", "Lake Nerius", "lake-nerius", "Lake Nerius", false, "lake nerius"),
         new("velketor", "Velketor's Labyrinth", "velketors-labyrinth", "Velketor's Labyrinth", false, "velketor's labyrinth"),
         new("kael", "Kael Drakkel", "kael-drakkel", "Kael Drakkel", false, "kael drakkel", "kael"),
@@ -301,15 +302,23 @@ public static partial class ZoneAliasRegistry
         string norm = NormalizeLookup(zoneText);
         if (norm.Length > 0 && ByAlias.TryGetValue(norm, out var entry))
         {
-            identity = new ZoneIdentity(
-                entry.BaseZoneKey,
-                entry.BaseZoneKey,
-                entry.CanonicalName,
-                entry.ToolsSlug,
-                entry.WikiTitle,
-                entry.InherentlyRaid ? ZoneInstanceMode.Raid : ZoneInstanceMode.Normal,
-                entry.InherentlyRaid ? $"{entry.BaseZoneKey}::raid" : entry.BaseZoneKey);
+            identity = FromAliasEntry(entry);
             return true;
+        }
+
+        // Fall back to the prefix before a comma qualifier (e.g. "Timorous Deep, Ogres side")
+        if (!string.IsNullOrWhiteSpace(zoneText))
+        {
+            int comma = zoneText.IndexOf(',');
+            if (comma > 0)
+            {
+                string beforeCommaNorm = NormalizeLookup(zoneText[..comma]);
+                if (beforeCommaNorm.Length > 0 && ByAlias.TryGetValue(beforeCommaNorm, out var commaEntry))
+                {
+                    identity = FromAliasEntry(commaEntry);
+                    return true;
+                }
+            }
         }
 
         string clean = zoneText?.Trim() ?? string.Empty;
@@ -322,6 +331,16 @@ public static partial class ZoneAliasRegistry
         identity = new ZoneIdentity(baseKey, baseKey, clean, slug, clean, ZoneInstanceMode.Normal, baseKey);
         return false;
     }
+
+    private static ZoneIdentity FromAliasEntry(ZoneAliasEntry entry) =>
+        new(
+            entry.BaseZoneKey,
+            entry.BaseZoneKey,
+            entry.CanonicalName,
+            entry.ToolsSlug,
+            entry.WikiTitle,
+            entry.InherentlyRaid ? ZoneInstanceMode.Raid : ZoneInstanceMode.Normal,
+            entry.InherentlyRaid ? $"{entry.BaseZoneKey}::raid" : entry.BaseZoneKey);
 
     public static string ToSlug(string? name)
     {

@@ -96,9 +96,15 @@
                                   StrokeThickness="1.7" Width="14" Height="14" Stretch="Uniform"/>
                         </Button>
                         <Button x:Name="BtnSettings" Style="{StaticResource IconBtn}" Click="BtnSettings_Click">
-                            <Path Data="{x:Static themes:IconPaths.Settings}"
-                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="1.6" Width="14" Height="14" Stretch="Uniform"/>
+                            <Grid>
+                                <Path Data="{x:Static themes:IconPaths.Settings}"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.6" Width="14" Height="14" Stretch="Uniform"/>
+                                <Ellipse x:Name="UpdateBadgeDot" Width="6" Height="6"
+                                         Fill="{DynamicResource AccentBrush}"
+                                         HorizontalAlignment="Right" VerticalAlignment="Top"
+                                         Margin="0,-1,-1,0" Visibility="Collapsed"/>
+                            </Grid>
                         </Button>
                         <Button x:Name="BtnDonate" Style="{StaticResource IconBtn}" Click="BtnDonate_Click">
                             <Path Data="{x:Static themes:IconPaths.Heart}"
@@ -125,12 +131,44 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
+                <!-- 2.0. In-App Update Notification Banner -->
+                <Border x:Name="UpdateBanner"
+                        Grid.Row="0"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource AccentSoftBrush}"
+                        BorderBrush="{DynamicResource AccentBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="9,6"
+                        Margin="0,2,0,8">
+                    <DockPanel LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                            <Button x:Name="BtnBannerUpdate" Style="{StaticResource AccentBtn}" Height="22" Padding="9,0" Margin="0,0,4,0"
+                                    Content="立即更新" Click="BtnBannerUpdate_Click"/>
+                            <Button x:Name="BtnBannerSkip" Style="{StaticResource ActionBtn}" Height="22" Padding="8,0" Margin="0,0,4,0"
+                                    Content="跳过" Click="BtnBannerSkip_Click"/>
+                            <Button x:Name="BtnBannerDismiss" Style="{StaticResource IconBtn}" Width="20" Height="20"
+                                    Click="BtnBannerDismiss_Click">
+                                <Path Data="{x:Static themes:IconPaths.Close}"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.6" Width="10" Height="10" Stretch="Uniform"/>
+                            </Button>
+                        </StackPanel>
+                        <TextBlock x:Name="UpdateBannerText"
+                                   Text="发现新版本"
+                                   FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource AccentBrush}"
+                                   VerticalAlignment="Center"/>
+                    </DockPanel>
+                </Border>
+
                 <!-- 2A. Waiting / Status / Error Card -->
                 <Border x:Name="StatusCard"
-                        Grid.Row="0"
+                        Grid.Row="1"
                         Background="{DynamicResource CardBgBrush}"
                         BorderBrush="{DynamicResource BorderBrush}"
                         BorderThickness="1"
@@ -177,7 +215,7 @@
 
                 <!-- 2B. Player & Zone Telemetry Card (shown when Connected) -->
                 <Border x:Name="TelemetryCard"
-                        Grid.Row="0"
+                        Grid.Row="1"
                         Background="{DynamicResource CardBgBrush}"
                         BorderBrush="{DynamicResource BorderBrush}"
                         BorderThickness="1"
@@ -268,7 +306,7 @@
 
                 <!-- 2C. Tracked Targets Card -->
                 <Border x:Name="TrackedCard"
-                        Grid.Row="1"
+                        Grid.Row="2"
                         Background="{DynamicResource CardBgBrush}"
                         BorderBrush="{DynamicResource AccentBrush}"
                         BorderThickness="1"
@@ -407,7 +445,7 @@
                 </Border>
 
                 <!-- 2D. Filter & Sort Toolbar -->
-                <StackPanel Grid.Row="2" Margin="0,0,0,6">
+                <StackPanel Grid.Row="3" Margin="0,0,0,6">
                     <!-- Row 0: EPIC / Race / BiS Linkage Bar -->
                     <Grid Margin="0,0,0,6">
                         <Grid.ColumnDefinitions>
@@ -632,7 +670,7 @@
                 </StackPanel>
 
                 <!-- 2E. Live Spawn List with Reorderable & Resizable GridView Columns -->
-                <Border Grid.Row="3"
+                <Border Grid.Row="4"
                         Background="{DynamicResource CardBgBrush}"
                         BorderBrush="{DynamicResource BorderBrush}"
                         BorderThickness="1"

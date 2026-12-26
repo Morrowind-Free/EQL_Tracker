@@ -13,6 +13,7 @@
     <img src="https://img.shields.io/badge/Memory-Strictly%20Read--Only-34D399?style=flat-square" alt="严格只读" />
     <img src="https://img.shields.io/badge/UI-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87%20%2F%20EN-F0B849?style=flat-square" alt="中英双语" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" /></a>
+    <a href="https://afdian.com/a/morrowind-free"><img src="https://img.shields.io/badge/%E8%B5%9E%E5%8A%A9-%E7%88%B1%E5%8F%91%E7%94%B5-946CE6?style=flat-square" alt="在爱发电支持作者" /></a>
   </p>
 </div>
 
@@ -83,7 +84,8 @@ pwsh -File scripts/publish.ps1
   - 每个区域/副本（Normal vs. Raid）的跟踪规则与多来源注释（手动、EPIC、种族、BiS、PH）自动保存与恢复，进区前队列也会自动合并。
   - 目标从「未刷出」变为「刷出」时自动播放提示音。
 - **EPIC / 种族 / BiS 毕业装联动与 Wiki 悬停面板**：
-  - 独立非激活联动窗（`[EPIC]`、`[种族]`、`[BiS]`），内置 `Kunark 55级` / `旧大陆 50级` 分职业 BiS 评分、EPIC 与 BiS 独立 16 职业过滤、种族与多槽位过滤、普通/Raid 过滤、占位怪（PH）快捷跟踪与 `/way`、`/say` 快捷复制，并提供外部 EPIC 路线规划器（`eql-epic-atlas`）入口。
+  - 独立非激活联动窗（`[EPIC]`、`[种族]`、`[BiS]`），内置 `Kunark 55级` / `旧大陆 50级` 分职业 BiS 评分、EPIC 与 BiS 独立 16 职业过滤、种族与多槽位过滤、多 NPC 史诗步骤一键跟踪芯片、占位怪（PH）快捷跟踪与 `/way`、`/say` 快捷复制，并提供外部 EPIC 路线规划器（`eql-epic-atlas`）入口。
+  - 内置基于 GitHub Releases 的**版本检查与自动更新**（支持主窗口新版提醒横幅、官方直连 / 镜像加速自动回退、严格 HTTPS 白名单 + ZIP/EXE 双重 SHA-256 校验 + 一键替换重启）。
   - 礼貌限速的本地 GZip 缓存（`eqlegendstools.com` 与 `eqlwiki.com/api.php`），为列表与联动条目提供集成了实时遥测与 Wiki 属性/刷新时间/PH/掉落的悬停详情卡片（`WikiHoverCardService`）与右键菜单。
 - **实时刷怪列表**：按类型（怪/NPC、玩家、宠）、等级区间、距离区间、包含/排除关键词筛选；支持按距离/等级/名字排序；可拖拽调整列顺序与列宽；一键切换界面名与内部名。
 - **独立实时小地图**：解析游戏 `maps/*.txt` 地形线与地标，自动发现 `Default`、`Brewall`、`Good` 等地图包，支持滚轮缩放、拖拽平移、自动居中、全目标点位、同名怪防重叠聚合（`智能防重叠 ×N` / `同名仅标最近` / `精简小字全显`）、悬停显名与点击跟踪。
@@ -127,6 +129,10 @@ EQL_Tracker.sln
 - 开发者请参阅 [CONTRIBUTING.md](CONTRIBUTING.md) 了解架构规范、测试方法与截图更新流程。
 - 安全承诺与漏洞反馈请参阅 [SECURITY.md](SECURITY.md)。
 - 版本变更记录请参阅 [CHANGELOG.md](CHANGELOG.md)。
+
+## 支持作者
+
+如果 EQL Tracker 对你的《EverQuest Legends》游戏体验有所帮助，欢迎前往 [爱发电主页（afdian.com/a/morrowind-free）](https://afdian.com/a/morrowind-free) 支持项目持续维护（支持微信与支付宝）。
 
 ## 开源协议
 

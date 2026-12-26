@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -17,6 +18,7 @@ public partial class MiniMapWindow : Window
 {
     private readonly EqMapLoader _mapLoader = new();
     private readonly DispatcherTimer _geometryTimer;
+    private readonly DispatcherTimer _toastTimer;
     private AppSettings _settings;
     private TrackerUiSnapshot? _latestSnapshot;
     private bool _syncing;
@@ -33,6 +35,9 @@ public partial class MiniMapWindow : Window
     private int _mapLoadGen;
     private bool _isMapLoading;
     private EqMapData? _currentMap;
+    private MiniMapWaypoint? _activeWaypoint;
+    private string _waypointZoneKey = string.Empty;
+    private MiniMapContextTarget? _pendingContextTarget;
 
     internal bool LoadMapsSynchronously { get; set; }
 
@@ -63,6 +68,13 @@ public partial class MiniMapWindow : Window
 
         _geometryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         _geometryTimer.Tick += (_, _) => FlushPendingGeometry();
+
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer.Stop();
+            CopiedToast.Visibility = Visibility.Collapsed;
+        };
 
         LocationChanged += (_, _) => ScheduleGeometrySave();
         SizeChanged += (_, _) => ScheduleGeometrySave();
@@ -95,12 +107,32 @@ public partial class MiniMapWindow : Window
 
         if (snap.State != TrackerConnectionState.Connected)
         {
+            if (_activeWaypoint is not null)
+            {
+                _activeWaypoint = null;
+                _waypointZoneKey = string.Empty;
+                MapCanvas.SetWaypoint(null);
+            }
+            UiHelpers.SetVisibilityIfChanged(WaypointBar, Visibility.Collapsed);
+            UiHelpers.SetTextIfChanged(PlayerZText, "Z: —");
             UiHelpers.SetTextIfChanged(TitleZoneText, Strings.Get("MiniMapTitle", lang));
             UiHelpers.SetVisibilityIfChanged(NoMapText, Visibility.Collapsed);
             MapCanvas.SetMapData(null, _settings.Theme == "Light", _settings.AccentColor);
-            MapCanvas.UpdateFrame(false, 0, 0, 0, [], [], _settings.NameMode, _settings.MiniMapShowLabels, _settings.MiniMapShowAllSpawns, _settings.MiniMapAutoCenter, _settings.MiniMapZoom, _settings.MiniMapLabelMode, _settings.MiniMapLabelFontSize);
+            MapCanvas.UpdateFrame(false, 0, 0, 0, [], [], _settings.NameMode, _settings.MiniMapShowLabels, _settings.MiniMapShowAllSpawns, _settings.MiniMapAutoCenter, _settings.MiniMapZoom, _settings.MiniMapLabelMode, _settings.MiniMapLabelFontSize, 0f, _settings.MiniMapHeightFilterEnabled, _settings.MiniMapHeightRange);
             return;
         }
+
+        string zoneKey = $"{snap.ZoneFile}|{snap.MapZoneFile}|{snap.InstanceId}";
+        if (_activeWaypoint is not null && !string.Equals(zoneKey, _waypointZoneKey, StringComparison.OrdinalIgnoreCase))
+        {
+            _activeWaypoint = null;
+            _waypointZoneKey = string.Empty;
+            MapCanvas.SetWaypoint(null);
+        }
+
+        if (_settings.MiniMapHeightFilterEnabled)
+            UiHelpers.SetTextIfChanged(PlayerZText, string.Format(CultureInfo.InvariantCulture, "Z: {0:F0}", snap.PlayerZ));
+        UpdateWaypointBar(snap);
 
         string zoneTitle = snap.EffectiveZoneName;
         UiHelpers.SetTextIfChanged(TitleZoneText, !string.IsNullOrEmpty(zoneTitle) ? zoneTitle : Strings.Get("MiniMapTitle", lang));
@@ -222,7 +254,10 @@ public partial class MiniMapWindow : Window
                                 _settings.MiniMapAutoCenter,
                                 _settings.MiniMapZoom,
                                 _settings.MiniMapLabelMode,
-                                _settings.MiniMapLabelFontSize);
+                                _settings.MiniMapLabelFontSize,
+                                cur.PlayerZ,
+                                _settings.MiniMapHeightFilterEnabled,
+                                _settings.MiniMapHeightRange);
                         }
                     });
                 }, TaskScheduler.Default);
@@ -245,13 +280,17 @@ public partial class MiniMapWindow : Window
             _settings.MiniMapAutoCenter,
             _settings.MiniMapZoom,
             _settings.MiniMapLabelMode,
-            _settings.MiniMapLabelFontSize);
+            _settings.MiniMapLabelFontSize,
+            snap.PlayerZ,
+            _settings.MiniMapHeightFilterEnabled,
+            _settings.MiniMapHeightRange);
     }
 
     public void ForceClose()
     {
         _allowClose = true;
         _geometryTimer.Stop();
+        _toastTimer.Stop();
         Close();
     }
 
@@ -331,6 +370,10 @@ public partial class MiniMapWindow : Window
             BtnAutoCenter.IsChecked = _settings.MiniMapAutoCenter;
             BtnLabels.IsChecked = _settings.MiniMapShowLabels;
             BtnAllSpawns.IsChecked = _settings.MiniMapShowAllSpawns;
+            BtnHeightFilter.IsChecked = _settings.MiniMapHeightFilterEnabled;
+            UiHelpers.SetVisibilityIfChanged(HeightFilterBar, _settings.MiniMapHeightFilterEnabled ? Visibility.Visible : Visibility.Collapsed);
+            HeightRangeSlider.Value = _settings.MiniMapHeightRange;
+            UiHelpers.SetTextIfChanged(HeightRangeValueText, string.Format(CultureInfo.InvariantCulture, "±{0:F0}", _settings.MiniMapHeightRange));
             if (PackCombo.ItemsSource is IEnumerable<string> packs)
             {
                 string? matched = packs.FirstOrDefault(p => string.Equals(p, _settings.MiniMapPack, StringComparison.OrdinalIgnoreCase));
@@ -354,11 +397,24 @@ public partial class MiniMapWindow : Window
         BtnLabels.ToolTip = Strings.Get("TipMiniMapLabels", lang);
         BtnAllSpawns.Content = Strings.Get("MiniMapAllSpawns", lang);
         BtnAllSpawns.ToolTip = Strings.Get("TipMiniMapAll", lang);
+        BtnHeightFilter.Content = Strings.Get("MiniMapHeightFilter", lang);
+        BtnHeightFilter.ToolTip = Strings.Get("TipMiniMapHeightFilter", lang);
+        HeightFilterLabel.Text = Strings.Get("MiniMapHeightBarLabel", lang);
+        HeightRangeSlider.ToolTip = Strings.Get("TipMiniMapHeightRange", lang);
+        BtnCopyWaypoint.ToolTip = Strings.Get("TipCopyWaypoint", lang);
+        BtnClearWaypoint.ToolTip = Strings.Get("TipClearWaypoint", lang);
+        MenuMapTrackSpawn.Header = Strings.Get("MenuMapTrackSpawn", lang);
+        MenuMapCopyWaypointWay.Header = Strings.Get("MenuMapCopyWaypointWay", lang);
+        MenuMapClearWaypoint.Header = Strings.Get("MenuMapClearWaypoint", lang);
+        CopiedToastText.Text = Strings.Get("Copied", lang);
         BtnClose.ToolTip = Strings.Get("TipCloseMiniMap", lang);
         ResizeThumb.ToolTip = Strings.Get("TipResize", lang);
         PackCombo.ToolTip = Strings.Get("TipMiniMapPack", lang);
         NoMapText.Text = Strings.Get("MiniMapNoMap", lang);
         FooterHintText.Text = Strings.Get("MiniMapHint", lang);
+        MapCanvas.SetWaypoint(_activeWaypoint, Strings.Get("MiniMapWaypointDefault", lang));
+        if (_latestSnapshot is { State: TrackerConnectionState.Connected } cur)
+            UpdateWaypointBar(cur);
     }
 
     private void UpdateSettings(AppSettings updated)
@@ -419,6 +475,139 @@ public partial class MiniMapWindow : Window
         UpdateSettings(_settings with { MiniMapShowAllSpawns = !_settings.MiniMapShowAllSpawns });
         SyncControls();
         if (_latestSnapshot is not null) Update(_latestSnapshot);
+    }
+
+    private void BtnHeightFilter_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateSettings(_settings with { MiniMapHeightFilterEnabled = !_settings.MiniMapHeightFilterEnabled });
+        SyncControls();
+        if (_latestSnapshot is not null) Update(_latestSnapshot);
+    }
+
+    private void HeightRangeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!IsLoaded || _syncing || HeightRangeValueText is null) return;
+        double val = MiniMapHeightFilter.ClampRange(Math.Round(e.NewValue / 5.0) * 5.0);
+        UiHelpers.SetTextIfChanged(HeightRangeValueText, string.Format(CultureInfo.InvariantCulture, "±{0:F0}", val));
+        if (Math.Abs(val - _settings.MiniMapHeightRange) < 0.05) return;
+        UpdateSettings(_settings with { MiniMapHeightRange = val });
+        if (_latestSnapshot is not null) Update(_latestSnapshot);
+    }
+
+    private void MapCanvas_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (_latestSnapshot is not { State: TrackerConnectionState.Connected })
+        {
+            e.Handled = true;
+            return;
+        }
+
+        Point pt = Mouse.GetPosition(MapCanvas);
+        var target = MapCanvas.ResolveContextPoint(pt);
+        _pendingContextTarget = target;
+
+        string lang = _settings.Language;
+        MenuMapSetWaypoint.Visibility = target.IsOnWaypoint ? Visibility.Collapsed : Visibility.Visible;
+        MenuMapSetWaypoint.Header = !string.IsNullOrWhiteSpace(target.Label)
+            ? string.Format(Strings.Get("MenuMapSetWaypointFmt", lang), target.Label)
+            : Strings.Get("MenuMapSetWaypoint", lang);
+
+        MenuMapCopyWay.Header = !string.IsNullOrWhiteSpace(target.Label)
+            ? string.Format(Strings.Get("MenuMapCopyWayFmt", lang), target.Label)
+            : Strings.Get("MenuMapCopyWay", lang);
+
+        MenuMapTrackSpawn.Visibility = (target.Spawn is not null || target.Hit is not null)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        bool hasWaypoint = _activeWaypoint is not null;
+        MenuMapWaypointSep.Visibility = hasWaypoint ? Visibility.Visible : Visibility.Collapsed;
+        MenuMapCopyWaypointWay.Visibility = hasWaypoint ? Visibility.Visible : Visibility.Collapsed;
+        MenuMapClearWaypoint.Visibility = hasWaypoint ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void MenuMapSetWaypoint_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingContextTarget is not { } target ||
+            _latestSnapshot is not { State: TrackerConnectionState.Connected } snap)
+        {
+            return;
+        }
+
+        string lang = _settings.Language;
+        _activeWaypoint = new MiniMapWaypoint(target.LocY, target.LocX, target.LocZ, target.Label);
+        _waypointZoneKey = $"{snap.ZoneFile}|{snap.MapZoneFile}|{snap.InstanceId}";
+        MapCanvas.SetWaypoint(_activeWaypoint, Strings.Get("MiniMapWaypointDefault", lang));
+        UpdateWaypointBar(snap);
+        if (_latestSnapshot is not null) Update(_latestSnapshot);
+    }
+
+    private void MenuMapCopyWay_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingContextTarget is not { } target)
+            return;
+        if (ClipboardHelper.TrySetText(MiniMapWaypoint.FormatWayCommand(target.LocY, target.LocX, target.LocZ)))
+            ShowCopiedToast();
+    }
+
+    private void MenuMapTrackSpawn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingContextTarget is not { } target)
+            return;
+        if (target.Spawn is not null)
+            SpawnToggled?.Invoke(target.Spawn);
+        else if (target.Hit is not null)
+            TrackedHitUntracked?.Invoke(target.Hit.MatchedEntryKey);
+    }
+
+    private void MenuMapCopyWaypointWay_Click(object sender, RoutedEventArgs e) => CopyActiveWaypoint();
+
+    private void MenuMapClearWaypoint_Click(object sender, RoutedEventArgs e) => ClearActiveWaypoint();
+
+    private void BtnCopyWaypoint_Click(object sender, RoutedEventArgs e) => CopyActiveWaypoint();
+
+    private void BtnClearWaypoint_Click(object sender, RoutedEventArgs e) => ClearActiveWaypoint();
+
+    private void CopyActiveWaypoint()
+    {
+        if (_activeWaypoint is { } wp && ClipboardHelper.TrySetText(wp.ToWayCommand()))
+            ShowCopiedToast();
+    }
+
+    private void ClearActiveWaypoint()
+    {
+        if (_activeWaypoint is null) return;
+        _activeWaypoint = null;
+        _waypointZoneKey = string.Empty;
+        MapCanvas.SetWaypoint(null);
+        UiHelpers.SetVisibilityIfChanged(WaypointBar, Visibility.Collapsed);
+        if (_latestSnapshot is not null) Update(_latestSnapshot);
+    }
+
+    private void UpdateWaypointBar(TrackerUiSnapshot snap)
+    {
+        if (_activeWaypoint is not { } wp)
+        {
+            UiHelpers.SetVisibilityIfChanged(WaypointBar, Visibility.Collapsed);
+            return;
+        }
+
+        string lang = _settings.Language;
+        var dir = DirectionMath.Compute(snap.PlayerY, snap.PlayerX, snap.PlayerZ, snap.Heading, wp.Y, wp.X, wp.Z);
+        string wpName = string.IsNullOrWhiteSpace(wp.Label) ? Strings.Get("MiniMapWaypointDefault", lang) : wp.Label;
+        string dzNote = Math.Abs(wp.Z - snap.PlayerZ) >= 5f
+            ? string.Format(CultureInfo.InvariantCulture, " (ΔZ {0:+#;-#;0})", wp.Z - snap.PlayerZ)
+            : string.Empty;
+        string text = $"{wpName} · {dir.ArrowGlyph} {Strings.DirectionPhrase(dir, lang)} · {dir.Distance3D:F0}{dzNote}";
+        UiHelpers.SetTextIfChanged(WaypointInfoText, text);
+        UiHelpers.SetVisibilityIfChanged(WaypointBar, Visibility.Visible);
+    }
+
+    private void ShowCopiedToast()
+    {
+        CopiedToast.Visibility = Visibility.Visible;
+        _toastTimer.Stop();
+        _toastTimer.Start();
     }
 
     private void PackCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

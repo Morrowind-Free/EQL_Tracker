@@ -118,11 +118,41 @@ public sealed class GameDataCacheStore
                 races = SanitizeLegacyRaces(races);
                 manifest = manifest with
                 {
-                    SchemaVersion = 3,
                     EpicUpdatedUtc = null,
                     RacesUpdatedUtc = null,
                     EpicCount = epics.Count,
                     RaceCount = races.Count,
+                };
+            }
+
+            bool migratedSchema4 = false;
+            List<string> staleZoneFilesToDelete = [];
+            if (manifest.SchemaVersion < 4)
+            {
+                migratedSchema4 = true;
+                if (!migratedSchema3)
+                    epics = SanitizeLegacyEpics(epics);
+                var (remappedBis, remappedKeys, deletedKeys) = RemapLegacyBisZoneKeys(bisByZone);
+                bisByZone = remappedBis;
+                staleZoneFilesToDelete = deletedKeys;
+
+                var nextCachedBisUtc = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+                foreach (var kv in manifest.CachedZoneBisUtc)
+                {
+                    if (remappedKeys.TryGetValue(kv.Key, out string? mappedKey))
+                        nextCachedBisUtc.TryAdd(mappedKey, kv.Value);
+                    else if (!deletedKeys.Contains(kv.Key, StringComparer.OrdinalIgnoreCase))
+                        nextCachedBisUtc[kv.Key] = kv.Value;
+                }
+
+                manifest = manifest with
+                {
+                    SchemaVersion = 4,
+                    EpicUpdatedUtc = null,
+                    ZoneIndexUpdatedUtc = null,
+                    CachedZoneBisUtc = nextCachedBisUtc,
+                    EpicCount = epics.Count,
+                    BisItemCount = bisByZone.Values.Sum(l => l.Count),
                 };
             }
 
@@ -155,23 +185,32 @@ public sealed class GameDataCacheStore
             }
 
             bool hadDiskState = File.Exists(Path.Combine(_cacheDir, "manifest.json")) || mergedLegacyBis || File.Exists(legacyBisPath);
-            if (hadDiskState && (migratedSchema2 || migratedSchema3 || mergedLegacyBis || File.Exists(legacyBisPath) || sanitizedAnyWiki))
+            if (hadDiskState && (migratedSchema2 || migratedSchema3 || migratedSchema4 || mergedLegacyBis || File.Exists(legacyBisPath) || sanitizedAnyWiki))
             {
-                if (migratedSchema2 || mergedLegacyBis)
+                if (migratedSchema2 || migratedSchema4 || mergedLegacyBis)
                 {
                     foreach (var kv in bisByZone)
                     {
                         string safeKey = SanitizeKey(kv.Key);
                         WriteGzipJson(Path.Combine(_zonesDir, $"{safeKey}.json.gz"), kv.Value);
                     }
+                    foreach (string staleKey in staleZoneFilesToDelete)
+                    {
+                        try
+                        {
+                            string stalePath = Path.Combine(_zonesDir, $"{SanitizeKey(staleKey)}.json.gz");
+                            if (File.Exists(stalePath)) File.Delete(stalePath);
+                        }
+                        catch { }
+                    }
                 }
-                if (migratedSchema3 && File.Exists(Path.Combine(_cacheDir, "epic.json.gz")))
+                if ((migratedSchema3 || migratedSchema4) && File.Exists(Path.Combine(_cacheDir, "epic.json.gz")))
                     WriteGzipJson(Path.Combine(_cacheDir, "epic.json.gz"), epics);
                 if (migratedSchema3 && File.Exists(Path.Combine(_cacheDir, "races.json.gz")))
                     WriteGzipJson(Path.Combine(_cacheDir, "races.json.gz"), races);
                 if (sanitizedAnyWiki && File.Exists(Path.Combine(_cacheDir, "wiki-entities.json.gz")))
                     WriteGzipJson(Path.Combine(_cacheDir, "wiki-entities.json.gz"), new WikiEntityPack([.. npcs.Values], [.. items.Values]));
-                if (migratedSchema2 || migratedSchema3)
+                if (migratedSchema2 || migratedSchema3 || migratedSchema4)
                     WriteManifestFile(manifest);
                 if (File.Exists(legacyBisPath))
                 {
@@ -912,6 +951,58 @@ public sealed class GameDataCacheStore
             sanitized[zoneKey] = next;
         }
         return sanitized;
+    }
+
+    private static (Dictionary<string, List<BisItemInfo>> Remapped, Dictionary<string, string> KeyMap, List<string> DeletedKeys) RemapLegacyBisZoneKeys(
+        Dictionary<string, List<BisItemInfo>> byZone)
+    {
+        if (byZone.Count == 0)
+            return (byZone, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), []);
+
+        var remapped = new Dictionary<string, List<BisItemInfo>>(StringComparer.OrdinalIgnoreCase);
+        var seenPerZone = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var keyMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var deletedKeys = new List<string>();
+
+        foreach (var (zoneKey, list) in byZone)
+        {
+            string targetKey = zoneKey;
+            string? targetZoneName = null;
+            if (!ZoneAliasRegistry.TryGetByBaseKey(zoneKey, out _))
+            {
+                string? sampleName = list.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x.ZoneName))?.ZoneName;
+                if ((sampleName is not null && ZoneAliasRegistry.TryResolveByText(sampleName, out var resolved)) ||
+                    ZoneAliasRegistry.TryResolveByText(zoneKey.Replace('_', ' '), out resolved))
+                {
+                    targetKey = resolved.BaseZoneKey;
+                    targetZoneName = resolved.CanonicalName;
+                    if (!string.Equals(targetKey, zoneKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        keyMap[zoneKey] = targetKey;
+                        deletedKeys.Add(zoneKey);
+                    }
+                }
+            }
+
+            if (!remapped.TryGetValue(targetKey, out var destList))
+            {
+                destList = new List<BisItemInfo>(list.Count);
+                remapped[targetKey] = destList;
+                seenPerZone[targetKey] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            }
+            var seen = seenPerZone[targetKey];
+
+            foreach (var item in list)
+            {
+                string dedup = $"{item.Category}|{item.ItemName}|{item.DropNpc}";
+                if (!seen.Add(dedup)) continue;
+                destList.Add(targetZoneName is null
+                    ? item
+                    : item with { CanonicalZoneKey = targetKey, ZoneName = targetZoneName });
+            }
+        }
+
+        return (remapped, keyMap, deletedKeys);
     }
 
     private void RebuildWikiSecondaryIndicesLocked()

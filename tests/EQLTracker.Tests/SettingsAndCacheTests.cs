@@ -25,6 +25,10 @@ public sealed class SettingsAndCacheTests
                 BackgroundCacheEnabled = false,
                 MiniMapLabelMode = "nearest_per_name",
                 MiniMapLabelFontSize = 11.5,
+                MiniMapHeightFilterEnabled = true,
+                MiniMapHeightRange = 45.0,
+                UpdateDownloadMirror = "custom",
+                UpdateCustomMirrorPrefix = "https://ghfast.top/",
                 BisEra = "classic50",
                 BisOnlyGlobalTop = false,
                 GuideSelectedClasses = ["BRD", "ROG", "rog", " "],
@@ -50,6 +54,10 @@ public sealed class SettingsAndCacheTests
             Assert.False(loaded.BackgroundCacheEnabled);
             Assert.Equal("nearest_per_name", loaded.MiniMapLabelMode);
             Assert.Equal(11.5, loaded.MiniMapLabelFontSize);
+            Assert.True(loaded.MiniMapHeightFilterEnabled);
+            Assert.Equal(45.0, loaded.MiniMapHeightRange);
+            Assert.Equal("custom", loaded.UpdateDownloadMirror);
+            Assert.Equal("https://ghfast.top/", loaded.UpdateCustomMirrorPrefix);
             Assert.Equal("classic50", loaded.BisEra);
             Assert.False(loaded.BisOnlyGlobalTop);
             Assert.Equal(["BRD", "ROG"], loaded.GuideSelectedClasses);
@@ -160,6 +168,8 @@ public sealed class SettingsAndCacheTests
             LevelMin = -10,
             LevelMax = 999,
             MiniMapZoom = double.PositiveInfinity,
+            MiniMapHeightRange = 999,
+            UpdateDownloadMirror = "bad-mode",
             ColumnOrder = [null!, "Coords", "Coords", "InvalidCol"],
         };
 
@@ -176,6 +186,8 @@ public sealed class SettingsAndCacheTests
         Assert.Equal(0, clean.LevelMin);
         Assert.Equal(255, clean.LevelMax);
         Assert.Equal(1.0, clean.MiniMapZoom);
+        Assert.Equal(200.0, clean.MiniMapHeightRange);
+        Assert.Equal("direct", clean.UpdateDownloadMirror);
         Assert.Equal("Coords", clean.ColumnOrder[0]);
         Assert.Equal(AppSettings.DefaultColumnOrder.Length, clean.ColumnOrder.Count);
     }
@@ -436,11 +448,11 @@ public sealed class SettingsAndCacheTests
 
             var store = new EQLTracker.Core.Data.GameDataCacheStore(tmp);
             store.LoadFromDisk();
-            Assert.Equal(3, store.GetManifest().SchemaVersion);
+            Assert.Equal(4, store.GetManifest().SchemaVersion);
 
-            // Migration persisted to disk as SchemaVersion 3
+            // Migration persisted to disk as SchemaVersion 4
             string persistedJson = File.ReadAllText(Path.Combine(tmp, "manifest.json"));
-            Assert.Contains("\"SchemaVersion\": 3", persistedJson, StringComparison.Ordinal);
+            Assert.Contains("\"SchemaVersion\": 4", persistedJson, StringComparison.Ordinal);
 
             // Case-insensitive lookup works after reload
             store.SaveZoneBis("Sebilis", [], [], flushManifestImmediately: true);

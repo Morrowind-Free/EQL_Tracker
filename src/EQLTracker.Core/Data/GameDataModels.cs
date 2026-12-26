@@ -71,7 +71,9 @@ public sealed record EpicStepTarget(
     string CoordsText,
     IReadOnlyList<string> SayPhrases,
     string? NpcWikiTitle,
-    IReadOnlyList<string> ItemWikiTitles);
+    IReadOnlyList<string> ItemWikiTitles,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? AdditionalNpcs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? AdditionalNpcWikiTitles = null);
 
 public sealed record RaceQuestTarget(
     string Id,
@@ -137,7 +139,7 @@ public sealed record ZoneIndexEntry(
 
 public sealed record GameDataManifest
 {
-    public int SchemaVersion { get; init; } = 3;
+    public int SchemaVersion { get; init; } = 4;
     public DateTimeOffset? EpicUpdatedUtc { get; init; }
     public DateTimeOffset? RacesUpdatedUtc { get; init; }
     public DateTimeOffset? ZoneIndexUpdatedUtc { get; init; }

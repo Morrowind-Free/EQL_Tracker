@@ -48,6 +48,19 @@ jobs:
           echo "version=$v" >> $env:GITHUB_OUTPUT
           echo "tag=v$v" >> $env:GITHUB_OUTPUT
 
+      - name: Inject Optional Sponsor QR Assets
+        shell: pwsh
+        env:
+          WECHAT_QR_B64: ${{ secrets.DONATE_WECHAT_QR_B64 }}
+          ALIPAY_QR_B64: ${{ secrets.DONATE_ALIPAY_QR_B64 }}
+        run: |
+          if (-not [string]::IsNullOrWhiteSpace($env:WECHAT_QR_B64)) {
+            [IO.File]::WriteAllBytes('src/EQLTracker.App/Assets/donate-wechat.jpg', [Convert]::FromBase64String($env:WECHAT_QR_B64.Trim()))
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:ALIPAY_QR_B64)) {
+            [IO.File]::WriteAllBytes('src/EQLTracker.App/Assets/donate-alipay.jpg', [Convert]::FromBase64String($env:ALIPAY_QR_B64.Trim()))
+          }
+
       - name: Build, Test & Package ZIP
         shell: pwsh
         run: |

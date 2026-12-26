@@ -242,6 +242,8 @@ public static partial class EpicQuestParser
                                     TargetKind = QuestTargetKind.Placeholder,
                                     Summary = $"PH for {parsed.TargetNpc}: {parsed.Summary}",
                                     NpcWikiTitle = ResolveWikiTitle(phName, wikiNameMap, noPageSet),
+                                    AdditionalNpcs = null,
+                                    AdditionalNpcWikiTitles = null,
                                 });
                             }
                         }
@@ -278,7 +280,8 @@ public static partial class EpicQuestParser
                       rawZone.Contains("Plane of ", StringComparison.OrdinalIgnoreCase);
 
         var npcs = new List<string>();
-        string? firstNpcWikiCandidate = null;
+        var npcEntries = new List<(string TrackNpc, string? WikiCandidate)>();
+        var seenNpcFolded = new HashSet<string>(StringComparer.Ordinal);
         foreach (Match m in NpcBracketRegex().Matches(rawText))
         {
             string rawBracket = m.Groups[1].Value.Trim();
@@ -286,10 +289,10 @@ public static partial class EpicQuestParser
             string left = pipe >= 0 ? rawBracket[..pipe] : rawBracket;
             string? right = pipe >= 0 ? rawBracket[(pipe + 1)..] : null;
             var (_, trackNpc, wikiCand) = NpcNameSanitizer.ResolveEpicBracketName(left, right);
-            if (!string.IsNullOrEmpty(trackNpc) && !npcs.Contains(trackNpc, StringComparer.OrdinalIgnoreCase))
+            if (!string.IsNullOrEmpty(trackNpc) && seenNpcFolded.Add(NameMatcher.FoldName(trackNpc)))
             {
                 npcs.Add(trackNpc);
-                firstNpcWikiCandidate ??= wikiCand;
+                npcEntries.Add((trackNpc, wikiCand));
             }
         }
 
@@ -368,9 +371,25 @@ public static partial class EpicQuestParser
             kind = QuestTargetKind.Combine;
         }
 
+        string? firstNpcWikiCandidate = npcEntries.Count > 0 ? npcEntries[0].WikiCandidate : null;
         string? npcWiki = string.IsNullOrEmpty(targetNpc)
             ? null
             : ResolveWikiTitle(firstNpcWikiCandidate ?? targetNpc, wikiNameMap, noPageSet);
+
+        IReadOnlyList<string>? additionalNpcs = null;
+        IReadOnlyList<string>? additionalNpcWikis = null;
+        if (npcEntries.Count > 1)
+        {
+            var extraNpcs = new string[npcEntries.Count - 1];
+            var extraWikis = new string[npcEntries.Count - 1];
+            for (int i = 1; i < npcEntries.Count; i++)
+            {
+                extraNpcs[i - 1] = npcEntries[i].TrackNpc;
+                extraWikis[i - 1] = ResolveWikiTitle(npcEntries[i].WikiCandidate ?? npcEntries[i].TrackNpc, wikiNameMap, noPageSet) ?? string.Empty;
+            }
+            additionalNpcs = extraNpcs;
+            additionalNpcWikis = extraWikis;
+        }
 
         var zoneId = DisambiguateMultiPartZone(rawZone, rawText, targetNpc, baseZoneId);
         string cleanZoneName = string.IsNullOrWhiteSpace(zoneId.CanonicalName) ? rawZone : zoneId.CanonicalName;
@@ -391,7 +410,9 @@ public static partial class EpicQuestParser
             CoordsText: coords,
             SayPhrases: sayPhrases,
             NpcWikiTitle: npcWiki,
-            ItemWikiTitles: itemWikis);
+            ItemWikiTitles: itemWikis,
+            AdditionalNpcs: additionalNpcs,
+            AdditionalNpcWikiTitles: additionalNpcWikis);
     }
 
     private static string? ResolveWikiTitle(string rawName, Dictionary<string, string> wikiMap, HashSet<string> noPage)

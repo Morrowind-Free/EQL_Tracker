@@ -11,3 +11,7 @@ TestResults/
 SHA256SUMS.txt
 .DS_Store
 Thumbs.db
+
+# Local-only personal donation QR codes (never committed to public repo)
+src/EQLTracker.App/Assets/donate-wechat.*
+src/EQLTracker.App/Assets/donate-alipay.*

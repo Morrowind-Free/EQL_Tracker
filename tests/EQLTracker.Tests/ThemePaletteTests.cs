@@ -76,7 +76,7 @@ public sealed class ThemePaletteTests
             "QuickTrackFmt", "TipSearchQuickTrack", "WaitingCollapsedFmt", "FooterCountFmt",
             "RaidZone", "BtnEpic", "BtnRace", "BtnBis", "TipGuideEpic", "TipGuideRace", "TipGuideBis",
             "TipSettings", "TipDonate", "TipCloseWindow",
-            "DonateTitle", "DonateDesc", "DonateChannelWeChat", "DonateChannelAlipay", "DonateQrPlaceholder", "BtnCloseText",
+            "DonateTitle", "DonateDesc", "DonateChannelWeChat", "DonateChannelAlipay", "DonateChannelAfdian", "DonateScanWeChat", "DonateScanAlipay", "DonateScanAfdian", "DonateLocalQrMissing", "BtnOpenAfdian", "BtnCopySponsorUrl", "BtnCloseText",
             "SettingsTitle", "SecAppearance", "LblTheme", "ThemeDark", "ThemeLight", "LblLang",
             "LblAccent", "LblCustomHex", "BtnApply", "ChkShowDonate", "LblMapLabelMode",
             "MapModeSmart", "MapModeNearest", "MapModeCompact", "LblMapFontSize", "ChkPauseCollapsed",

@@ -44,7 +44,7 @@
             </Border>
 
             <!-- Scrollable Body -->
-            <ScrollViewer Grid.Row="1" Margin="10,0,10,10" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer x:Name="SettingsScrollViewer" Grid.Row="1" Margin="10,0,10,10" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                     <!-- 1. Appearance -->
                     <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrush}"
@@ -155,7 +155,7 @@
 
                     <!-- 3. Local Cache & Wiki Sync -->
                     <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrush}"
-                            BorderThickness="1" CornerRadius="8" Padding="11,9">
+                            BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="0,0,0,8">
                         <StackPanel>
                             <TextBlock x:Name="LblSecCache" Text="本地缓存数据库与 Wiki 同步" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,6"/>
@@ -180,6 +180,72 @@
 
                             <ProgressBar x:Name="SyncProgressBar" Height="6" Minimum="0" Maximum="100" Value="0" Visibility="Collapsed" Margin="0,2,0,4"/>
                             <TextBlock x:Name="SyncStatusText" Text="" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 4. Version & Auto-Update -->
+                    <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                            BorderThickness="1" CornerRadius="8" Padding="11,9">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock x:Name="CurrentVersionText" DockPanel.Dock="Right" Text="当前版本: v1.1.1" FontSize="11"
+                                           Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="LblSecUpdates" Text="版本与自动更新" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                            </DockPanel>
+
+                            <CheckBox x:Name="ChkAutoCheckUpdates" Content="启动时自动检查更新" FontSize="11.5"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"
+                                      Checked="ChkOption_Changed" Unchecked="ChkOption_Changed"/>
+
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LblUpdateMirror" Grid.Column="0" Text="下载源" FontSize="11"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <ComboBox x:Name="UpdateMirrorCombo" Grid.Column="1" Height="22" FontSize="11"
+                                          SelectionChanged="UpdateMirrorCombo_SelectionChanged"/>
+                            </Grid>
+
+                            <Grid x:Name="CustomMirrorPanel" Visibility="Collapsed" Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LblCustomMirrorPrefix" Grid.Column="0" Text="加速前缀" FontSize="11"
+                                           Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <Grid Grid.Column="1">
+                                    <TextBox x:Name="CustomMirrorBox" Style="{StaticResource ThemedInput}" Height="22" FontSize="11"
+                                             KeyDown="CustomMirrorBox_KeyDown" TextChanged="CustomMirrorBox_TextChanged"/>
+                                    <TextBlock x:Name="CustomMirrorPlaceholderText" Text="如 https://ghfast.top/"
+                                               FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}"
+                                               VerticalAlignment="Center" Margin="10,0,6,0" IsHitTestVisible="False"/>
+                                </Grid>
+                                <Button x:Name="BtnApplyMirror" Grid.Column="2" Style="{StaticResource ActionBtn}" Height="22" Padding="8,0"
+                                        Margin="6,0,0,0" Content="应用" Click="BtnApplyMirror_Click"/>
+                            </Grid>
+
+                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                <Button x:Name="BtnCheckUpdates" Style="{StaticResource ActionBtn}" Height="24" Padding="9,0" Margin="0,0,5,5" Content="检查更新" Click="BtnCheckUpdates_Click"/>
+                                <Button x:Name="BtnDownloadUpdate" Style="{StaticResource AccentBtn}" Height="24" Padding="9,0" Margin="0,0,5,5" Content="下载并更新" Visibility="Collapsed" Click="BtnDownloadUpdate_Click"/>
+                                <Button x:Name="BtnOpenReleasePage" Style="{StaticResource ActionBtn}" Height="24" Padding="9,0" Margin="0,0,5,5" Content="查看发布页" Visibility="Collapsed" Click="BtnOpenReleasePage_Click"/>
+                                <Button x:Name="BtnSkipUpdate" Style="{StaticResource ActionBtn}" Height="24" Padding="9,0" Margin="0,0,5,5" Content="跳过此版本" Visibility="Collapsed" Click="BtnSkipUpdate_Click"/>
+                                <Button x:Name="BtnCancelUpdate" Style="{StaticResource ActionBtn}" Height="24" Padding="9,0" Margin="0,0,0,5" Content="取消" Visibility="Collapsed" Click="BtnCancelUpdate_Click"/>
+                            </WrapPanel>
+
+                            <ProgressBar x:Name="UpdateProgressBar" Height="6" Minimum="0" Maximum="100" Value="0" Visibility="Collapsed" Margin="0,2,0,4"/>
+                            <TextBlock x:Name="UpdateStatusText" Text="" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
+
+                            <Border x:Name="UpdateNotesBorder" Visibility="Collapsed" Margin="0,6,0,0" Padding="7,5"
+                                    Background="{DynamicResource RowBgBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                                    BorderThickness="1" CornerRadius="6" MaxHeight="90">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <TextBlock x:Name="UpdateNotesText" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                                </ScrollViewer>
+                            </Border>
                         </StackPanel>
                     </Border>
                 </StackPanel>

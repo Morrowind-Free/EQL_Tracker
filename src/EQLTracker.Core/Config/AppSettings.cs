@@ -4,6 +4,7 @@ using EQLTracker.Core.Data;
 using EQLTracker.Core.Map;
 using EQLTracker.Core.Tracking;
 using EQLTracker.Core.UI;
+using EQLTracker.Core.Updates;
 
 namespace EQLTracker.Core.Config;
 
@@ -38,6 +39,11 @@ public sealed record AppSettings
     public bool AdaptiveRefresh { get; init; } = true;
     public bool ShowDonateButton { get; init; } = true;
     public bool BackgroundCacheEnabled { get; init; } = true;
+    public bool AutoCheckUpdates { get; init; } = true;
+    public string SkippedUpdateVersion { get; init; } = string.Empty;
+    public DateTimeOffset? LastUpdateCheckUtc { get; init; }
+    public string UpdateDownloadMirror { get; init; } = "direct";
+    public string UpdateCustomMirrorPrefix { get; init; } = string.Empty;
 
     public double? WindowLeft { get; init; }
     public double? WindowTop { get; init; }
@@ -73,6 +79,8 @@ public sealed record AppSettings
     public string MiniMapPack { get; init; } = "Default";
     public string MiniMapLabelMode { get; init; } = "smart";
     public double MiniMapLabelFontSize { get; init; } = 10.0;
+    public bool MiniMapHeightFilterEnabled { get; init; } = false;
+    public double MiniMapHeightRange { get; init; } = MiniMapHeightFilter.DefaultRange;
     public string BisEra { get; init; } = "kunark55";
     public bool BisOnlyGlobalTop { get; init; } = true;
 
@@ -115,6 +123,9 @@ public sealed record AppSettings
         Theme = Theme is "Light" or "Dark" ? Theme : "Dark",
         AccentColor = ThemePalettes.NormalizeAccentName(AccentColor),
         Language = Language is "en-US" or "zh-CN" ? Language : "zh-CN",
+        SkippedUpdateVersion = (SkippedUpdateVersion ?? string.Empty).Trim(),
+        UpdateDownloadMirror = AppUpdateService.NormalizeMirrorMode(UpdateDownloadMirror),
+        UpdateCustomMirrorPrefix = (UpdateCustomMirrorPrefix ?? string.Empty).Trim(),
         BackgroundOpacity = Math.Clamp(double.IsFinite(BackgroundOpacity) ? BackgroundOpacity : 0.88, 0.35, 0.98),
         WindowLeft = WindowLeft is double wl && double.IsFinite(wl) ? wl : null,
         WindowTop = WindowTop is double wt && double.IsFinite(wt) ? wt : null,
@@ -130,12 +141,13 @@ public sealed record AppSettings
         Exclude = Exclude ?? string.Empty,
         MiniMapLeft = MiniMapLeft is double ml && double.IsFinite(ml) ? ml : null,
         MiniMapTop = MiniMapTop is double mt && double.IsFinite(mt) ? mt : null,
-        MiniMapWidth = Math.Clamp(double.IsFinite(MiniMapWidth) ? MiniMapWidth : 360, 240, 1200),
+        MiniMapWidth = Math.Clamp(double.IsFinite(MiniMapWidth) ? MiniMapWidth : 360, 300, 1200),
         MiniMapHeight = Math.Clamp(double.IsFinite(MiniMapHeight) ? MiniMapHeight : 360, 240, 1200),
         MiniMapZoom = Math.Clamp(double.IsFinite(MiniMapZoom) ? MiniMapZoom : 1.0, 0.2, 20.0),
         MiniMapPack = EqMapLoader.NormalizePackName(MiniMapPack),
         MiniMapLabelMode = MiniMapLabelMode is "smart" or "nearest_per_name" or "compact_all" ? MiniMapLabelMode : "smart",
         MiniMapLabelFontSize = Math.Clamp(double.IsFinite(MiniMapLabelFontSize) ? MiniMapLabelFontSize : 10.0, 8.5, 12.0),
+        MiniMapHeightRange = MiniMapHeightFilter.ClampRange(MiniMapHeightRange),
         BisEra = BisEra is "kunark55" or "classic50" ? BisEra : "kunark55",
         GuideWindowLeft = GuideWindowLeft is double gl && double.IsFinite(gl) ? gl : null,
         GuideWindowTop = GuideWindowTop is double gt && double.IsFinite(gt) ? gt : null,

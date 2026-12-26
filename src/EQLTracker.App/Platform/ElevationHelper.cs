@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Reflection;
 
 namespace EQLTracker.App.Platform;
 
@@ -21,7 +20,7 @@ public static class ElevationHelper
 
         if (string.Equals(Path.GetFileNameWithoutExtension(exe), "dotnet", StringComparison.OrdinalIgnoreCase))
         {
-            string? entryDll = Assembly.GetEntryAssembly()?.Location;
+            string? entryDll = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault();
             if (string.IsNullOrWhiteSpace(entryDll) || !File.Exists(entryDll))
                 return false;
             psi.Arguments = $"\"{entryDll}\"";

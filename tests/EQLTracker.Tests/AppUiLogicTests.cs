@@ -283,6 +283,8 @@ public sealed class AppUiLogicTests
             MiniMapZoom = 2.5,
             MiniMapAutoCenter = false,
             MiniMapPack = "Brewall",
+            MiniMapHeightFilterEnabled = true,
+            MiniMapHeightRange = 50.0,
         };
 
         var merged = MainWindow.MergeMiniMapSettings(current, miniMap);
@@ -292,6 +294,8 @@ public sealed class AppUiLogicTests
         Assert.Equal(2.5, merged.MiniMapZoom);
         Assert.False(merged.MiniMapAutoCenter);
         Assert.Equal("Brewall", merged.MiniMapPack);
+        Assert.True(merged.MiniMapHeightFilterEnabled);
+        Assert.Equal(50.0, merged.MiniMapHeightRange);
     }
 
     [Fact]
@@ -320,5 +324,16 @@ public sealed class AppUiLogicTests
         Assert.False(EQLTracker.App.UI.Controls.WikiLauncher.IsAllowedExternalToolUrl("https://evil.example.com/eql-epic-atlas/"));
         Assert.False(EQLTracker.App.UI.Controls.WikiLauncher.IsAllowedExternalToolUrl("https://morrowind-free.github.io:8443/eql-epic-atlas/"));
         Assert.False(EQLTracker.App.UI.Controls.WikiLauncher.IsAllowedExternalToolUrl("https://user@morrowind-free.github.io/eql-epic-atlas/"));
+    }
+
+    [Fact]
+    public void DonateWindow_IsAllowedSponsorUrl_EnforcesExactHttpsAfdianPage()
+    {
+        Assert.True(EQLTracker.App.UI.Windows.DonateWindow.IsAllowedSponsorUrl("https://afdian.com/a/morrowind-free"));
+        Assert.False(EQLTracker.App.UI.Windows.DonateWindow.IsAllowedSponsorUrl("http://afdian.com/a/morrowind-free"));
+        Assert.False(EQLTracker.App.UI.Windows.DonateWindow.IsAllowedSponsorUrl("https://afdian.com/a/someone-else"));
+        Assert.False(EQLTracker.App.UI.Windows.DonateWindow.IsAllowedSponsorUrl("https://evil.example.com/a/morrowind-free"));
+        Assert.False(EQLTracker.App.UI.Windows.DonateWindow.IsAllowedSponsorUrl("https://user@afdian.com/a/morrowind-free"));
+        Assert.False(EQLTracker.App.UI.Windows.DonateWindow.IsAllowedSponsorUrl("https://afdian.com:8443/a/morrowind-free"));
     }
 }

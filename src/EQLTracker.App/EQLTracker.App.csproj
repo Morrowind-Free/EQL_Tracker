@@ -19,6 +19,11 @@
 
   <ItemGroup>
     <Resource Include="Assets\EQLTracker.ico" />
+    <Resource Include="Assets\afdian-qr.png" />
+    <Resource Include="Assets\donate-wechat.png" Condition="Exists('Assets\donate-wechat.png')" />
+    <Resource Include="Assets\donate-wechat.jpg" Condition="Exists('Assets\donate-wechat.jpg')" />
+    <Resource Include="Assets\donate-alipay.png" Condition="Exists('Assets\donate-alipay.png')" />
+    <Resource Include="Assets\donate-alipay.jpg" Condition="Exists('Assets\donate-alipay.jpg')" />
   </ItemGroup>
 
   <ItemGroup>

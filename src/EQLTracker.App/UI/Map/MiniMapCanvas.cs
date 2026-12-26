@@ -8,11 +8,21 @@ using EQLTracker.Core.Tracking;
 
 namespace EQLTracker.App.UI.Map;
 
+public sealed record MiniMapContextTarget(
+    float LocY,
+    float LocX,
+    float LocZ,
+    string? Label,
+    SpawnRow? Spawn,
+    TrackedHit? Hit,
+    bool IsOnWaypoint);
+
 public sealed class MiniMapCanvas : FrameworkElement
 {
     private static readonly Typeface LabelFace = new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
     private static readonly Typeface BoldFace = new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     private static readonly StreamGeometry UnitArrowGeo = CreateUnitArrowGeometry();
+    private static readonly StreamGeometry UnitDiamondGeo = CreateUnitDiamondGeometry();
 
     private readonly VisualCollection _visuals;
     private readonly DrawingVisual _mapLayer = new();
@@ -21,8 +31,10 @@ public sealed class MiniMapCanvas : FrameworkElement
     private EqMapData? _mapData;
     private bool _isLightTheme;
     private string _accentColorKey = "Default";
-    private readonly List<(Brush Brush, StreamGeometry Geo)> _lineBuckets = [];
-    private readonly List<Pen> _scaledPens = [];
+    private readonly List<(Brush Brush, StreamGeometry Geo)> _inBandLineBuckets = [];
+    private readonly List<(Brush Brush, StreamGeometry Geo)> _outOfBandLineBuckets = [];
+    private readonly List<Pen> _inBandScaledPens = [];
+    private readonly List<Pen> _outOfBandScaledPens = [];
     private double _cachedPenScale = double.NaN;
 
     private FormattedText?[] _cachedMapLabelTexts = [];
@@ -38,18 +50,26 @@ public sealed class MiniMapCanvas : FrameworkElement
     private Brush _mobBrush = Brushes.IndianRed;
     private Brush _playerBrush = Brushes.CornflowerBlue;
     private Brush _petBrush = Brushes.MediumSeaGreen;
+    private Brush _mobFadedBrush = Brushes.IndianRed;
+    private Brush _playerFadedBrush = Brushes.CornflowerBlue;
+    private Brush _petFadedBrush = Brushes.MediumSeaGreen;
     private Brush _goodBrush = Brushes.LimeGreen;
     private Brush _accentBrush = Brushes.Gold;
+    private Brush _infoBrush = Brushes.DeepSkyBlue;
     private Brush _dangerBrush = Brushes.IndianRed;
     private Brush _textBrush = Brushes.White;
     private Brush _pillBgBrush = Brushes.Black;
     private Brush _haloBrush = Brushes.Transparent;
+    private Brush _waypointHaloBrush = Brushes.Transparent;
     private Pen _playerPen = null!;
     private Pen _ringPen = null!;
     private Pen _leaderPen = null!;
+    private Pen _waypointRingPen = null!;
+    private Pen _waypointLeaderPen = null!;
 
     private float _playerY;
     private float _playerX;
+    private float _playerZ;
     private double _playerHeading;
     private bool _hasPlayer;
     private IReadOnlyList<SpawnRow> _rows = [];
@@ -60,8 +80,16 @@ public sealed class MiniMapCanvas : FrameworkElement
     private bool _autoCenter = true;
     private string _labelMode = "smart";
     private double _labelFontSize = 10.0;
+    private bool _heightFilterEnabled;
+    private double _heightFilterRange = MiniMapHeightFilter.DefaultRange;
+    private bool _builtZFilterEnabled;
+    private double _builtZFilterRange = MiniMapHeightFilter.DefaultRange;
+    private float _builtZFilterCenterZ = float.NaN;
+    private MiniMapWaypoint? _waypoint;
+    private string _waypointDefaultLabel = "Waypoint";
     private Point? _hoverPoint;
     private uint? _hoveredSpawnId;
+    private bool _hoveringWaypoint;
 
     private double _zoom = 1.0;
     private double _centerMapX;
@@ -80,15 +108,19 @@ public sealed class MiniMapCanvas : FrameworkElement
     private bool _renderedHasPlayer;
     private float _renderedPlayerY;
     private float _renderedPlayerX;
+    private float _renderedPlayerZ = float.NaN;
     private double _renderedHeading;
     private string _renderedNameMode = string.Empty;
     private bool _renderedShowAllSpawns;
     private string _renderedLabelMode = string.Empty;
     private double _renderedLabelFontSize = double.NaN;
+    private bool _renderedHeightFilterEnabled;
+    private double _renderedHeightFilterRange = double.NaN;
+    private MiniMapWaypoint? _renderedWaypoint;
     private readonly List<MiniMapHitMarker> _markersScratch = [];
     private readonly Dictionary<string, FormattedText> _framePillTexts = new(StringComparer.Ordinal);
-    private (uint Id, int YQ, int XQ, int DistInt, bool IsAnnotated)[] _renderedHitFingerprint = [];
-    private (uint Id, int YQ, int XQ, SpawnKind Kind)[] _renderedSpawnFingerprint = [];
+    private (uint Id, int YQ, int XQ, int ZInt, int DistInt, bool IsAnnotated)[] _renderedHitFingerprint = [];
+    private (uint Id, int YQ, int XQ, int ZInt, SpawnKind Kind)[] _renderedSpawnFingerprint = [];
 
     public event Action<double>? ZoomChanged;
     public event Action? AutoCenterDisabled;
@@ -162,7 +194,10 @@ public sealed class MiniMapCanvas : FrameworkElement
             }
         }
         if (zoneChanged || packChanged || themeChanged)
+        {
+            _builtZFilterCenterZ = float.NaN;
             RebuildLineBuckets();
+        }
         if (zoneChanged || packChanged || themeChanged || data is null)
             _cachedMapLabelTexts = [];
         _labelsDirty = true;
@@ -171,16 +206,117 @@ public sealed class MiniMapCanvas : FrameworkElement
         RedrawDirtyLayers();
     }
 
+    public void SetWaypoint(MiniMapWaypoint? waypoint, string? defaultLabel = null)
+    {
+        string nextDefault = string.IsNullOrWhiteSpace(defaultLabel) ? _waypointDefaultLabel : defaultLabel;
+        if (Equals(_waypoint, waypoint) && string.Equals(_waypointDefaultLabel, nextDefault, StringComparison.Ordinal))
+            return;
+
+        _waypoint = waypoint;
+        _waypointDefaultLabel = nextDefault;
+        if (_waypoint is null)
+            _hoveringWaypoint = false;
+        _overlayDirty = true;
+        RedrawDirtyLayers();
+    }
+
+    public MiniMapContextTarget ResolveContextPoint(Point screenPt)
+    {
+        const double hitRadiusSq = 12.0 * 12.0;
+        double s = BaseScale * _zoom;
+        double halfW = ActualWidth * 0.5;
+        double halfH = ActualHeight * 0.5;
+        bool zActive = _heightFilterEnabled && _hasPlayer;
+
+        TrackedHit? bestHit = null;
+        bool bestHitInBand = false;
+        double bestHitDistSq = hitRadiusSq;
+        for (int i = 0; i < _hits.Count; i++)
+        {
+            var hit = _hits[i];
+            double sx = halfW + (-hit.X - _centerMapX) * s;
+            double sy = halfH + (-hit.Y - _centerMapY) * s;
+            double dSq = (sx - screenPt.X) * (sx - screenPt.X) + (sy - screenPt.Y) * (sy - screenPt.Y);
+            if (dSq >= hitRadiusSq) continue;
+
+            bool inBand = !zActive || MiniMapHeightFilter.ClassifyPoint(hit.Z, _playerZ, _heightFilterRange, true) == HeightBand.InBand;
+            if (bestHit is null || (inBand && !bestHitInBand) || (inBand == bestHitInBand && dSq < bestHitDistSq))
+            {
+                bestHit = hit;
+                bestHitInBand = inBand;
+                bestHitDistSq = dSq;
+            }
+        }
+
+        if (bestHit is not null)
+        {
+            SpawnRow? matchingRow = null;
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                if (_rows[i].SpawnId == bestHit.SpawnId)
+                {
+                    matchingRow = _rows[i];
+                    break;
+                }
+            }
+            return new MiniMapContextTarget(bestHit.Y, bestHit.X, bestHit.Z, bestHit.Label(_nameMode), matchingRow, bestHit, false);
+        }
+
+        if (_showAllSpawns)
+        {
+            SpawnRow? bestRow = null;
+            bool bestRowInBand = false;
+            double bestRowDistSq = hitRadiusSq;
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                var row = _rows[i];
+                double sx = halfW + (-row.X - _centerMapX) * s;
+                double sy = halfH + (-row.Y - _centerMapY) * s;
+                double dSq = (sx - screenPt.X) * (sx - screenPt.X) + (sy - screenPt.Y) * (sy - screenPt.Y);
+                if (dSq >= hitRadiusSq) continue;
+
+                bool inBand = !zActive || MiniMapHeightFilter.ClassifyPoint(row.Z, _playerZ, _heightFilterRange, true) == HeightBand.InBand;
+                if (bestRow is null || (inBand && !bestRowInBand) || (inBand == bestRowInBand && dSq < bestRowDistSq))
+                {
+                    bestRow = row;
+                    bestRowInBand = inBand;
+                    bestRowDistSq = dSq;
+                }
+            }
+
+            if (bestRow is not null)
+                return new MiniMapContextTarget(bestRow.Y, bestRow.X, bestRow.Z, bestRow.Label(_nameMode), bestRow, null, false);
+        }
+
+        if (_waypoint is { } wp)
+        {
+            double wx = halfW + (-wp.X - _centerMapX) * s;
+            double wy = halfH + (-wp.Y - _centerMapY) * s;
+            double dSq = (wx - screenPt.X) * (wx - screenPt.X) + (wy - screenPt.Y) * (wy - screenPt.Y);
+            if (dSq < hitRadiusSq)
+                return new MiniMapContextTarget(wp.Y, wp.X, wp.Z, wp.Label, null, null, true);
+        }
+
+        var (mapX, mapY) = ScreenToMap(screenPt);
+        var (locY, locX, locZ) = MiniMapWaypoint.MapPointToEqLoc(mapX, mapY, _hasPlayer ? _playerZ : 0f);
+        return new MiniMapContextTarget(locY, locX, locZ, null, null, null, false);
+    }
+
     public void UpdateFrame(
         bool hasPlayer, float playerY, float playerX, double heading,
         IReadOnlyList<SpawnRow> rows, IReadOnlyList<TrackedHit> hits,
         string nameMode, bool showLabels, bool showAllSpawns,
         bool autoCenter, double zoom,
-        string labelMode = "smart", double labelFontSize = 10.0)
+        string labelMode = "smart", double labelFontSize = 10.0,
+        float playerZ = 0f, bool heightFilterEnabled = false, double heightFilterRange = MiniMapHeightFilter.DefaultRange)
     {
         bool validPlayer = hasPlayer && float.IsFinite(playerY) && float.IsFinite(playerX);
+        float safePlayerZ = validPlayer && float.IsFinite(playerZ) ? playerZ : 0f;
         double safeHeading = double.IsFinite(heading) ? heading : 0.0;
         double clampedZoom = Math.Clamp(double.IsFinite(zoom) ? zoom : 1.0, 0.2, 20.0);
+        double clampedRange = MiniMapHeightFilter.ClampRange(heightFilterRange);
+        bool zFilterActive = heightFilterEnabled && validPlayer;
+
         double nextCenterX = double.IsFinite(_centerMapX) ? _centerMapX : 0.0;
         double nextCenterY = double.IsFinite(_centerMapY) ? _centerMapY : 0.0;
         if (autoCenter && validPlayer)
@@ -194,9 +330,19 @@ public sealed class MiniMapCanvas : FrameworkElement
             nextCenterY = (_mapData.MinY + _mapData.MaxY) * 0.5;
         }
 
+        bool zBucketDirty = zFilterActive != _builtZFilterEnabled ||
+                            (zFilterActive && (Math.Abs(clampedRange - _builtZFilterRange) > 0.05 ||
+                                               float.IsNaN(_builtZFilterCenterZ) ||
+                                               Math.Abs(safePlayerZ - _builtZFilterCenterZ) >= 1.5f));
+
         double scale = BaseScale * clampedZoom;
         bool mapDirty = _mapDirty ||
+                        zBucketDirty ||
                         _renderedShowLabels != showLabels ||
+                        _renderedHeightFilterEnabled != zFilterActive ||
+                        (zFilterActive && (Math.Abs(clampedRange - _renderedHeightFilterRange) > 0.05 ||
+                                           float.IsNaN(_renderedPlayerZ) ||
+                                           Math.Abs(safePlayerZ - _renderedPlayerZ) >= 1.5f)) ||
                         double.IsNaN(_renderedZoom) ||
                         Math.Abs(clampedZoom - _renderedZoom) > 1e-4 ||
                         Math.Abs(nextCenterX - _renderedCenterX) * scale >= 0.4 ||
@@ -210,17 +356,22 @@ public sealed class MiniMapCanvas : FrameworkElement
                             _renderedHasPlayer != validPlayer ||
                             (validPlayer && (Math.Abs(playerY - _renderedPlayerY) >= 0.25f ||
                                              Math.Abs(playerX - _renderedPlayerX) >= 0.25f ||
+                                             (zFilterActive && (float.IsNaN(_renderedPlayerZ) || Math.Abs(safePlayerZ - _renderedPlayerZ) >= 0.5f)) ||
                                              Math.Abs(DirectionMath.HeadingDelta(_renderedHeading, safeHeading)) >= 1.0)) ||
                             !string.Equals(_renderedNameMode, nameMode, StringComparison.Ordinal) ||
                             _renderedShowAllSpawns != showAllSpawns ||
                             !string.Equals(_renderedLabelMode, labelMode, StringComparison.Ordinal) ||
                             Math.Abs(_renderedLabelFontSize - labelFontSize) > 0.05 ||
+                            _renderedHeightFilterEnabled != zFilterActive ||
+                            (zFilterActive && Math.Abs(clampedRange - _renderedHeightFilterRange) > 0.05) ||
+                            !Equals(_waypoint, _renderedWaypoint) ||
                             hitsChanged ||
                             spawnsChanged;
 
         _hasPlayer = validPlayer;
         _playerY = validPlayer ? playerY : 0f;
         _playerX = validPlayer ? playerX : 0f;
+        _playerZ = safePlayerZ;
         _playerHeading = safeHeading;
         _rows = rows;
         _hits = hits;
@@ -233,6 +384,11 @@ public sealed class MiniMapCanvas : FrameworkElement
         _centerMapY = nextCenterY;
         _labelMode = labelMode;
         _labelFontSize = Math.Clamp(labelFontSize, 8.5, 12.0);
+        _heightFilterEnabled = heightFilterEnabled;
+        _heightFilterRange = clampedRange;
+
+        if (zBucketDirty)
+            RebuildLineBuckets();
 
         if (!mapDirty && !overlayDirty)
             return;
@@ -361,6 +517,7 @@ public sealed class MiniMapCanvas : FrameworkElement
             return;
 
         _hoveredSpawnId = null;
+        _hoveringWaypoint = false;
         _hoverPoint = null;
         _didDrag = true;
         Cursor = Cursors.SizeAll;
@@ -384,9 +541,10 @@ public sealed class MiniMapCanvas : FrameworkElement
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
-        if (_hoveredSpawnId is not null)
+        if (_hoveredSpawnId is not null || _hoveringWaypoint)
         {
             _hoveredSpawnId = null;
+            _hoveringWaypoint = false;
             _hoverPoint = null;
             _overlayDirty = true;
             RedrawDirtyLayers();
@@ -396,20 +554,27 @@ public sealed class MiniMapCanvas : FrameworkElement
     private void UpdateHoverAt(Point pt)
     {
         uint? bestId = null;
+        bool bestInBand = false;
         double bestDistSq = 11.0 * 11.0;
+        const double maxRadiusSq = 11.0 * 11.0;
         double s = BaseScale * _zoom;
         double halfW = ActualWidth * 0.5;
         double halfH = ActualHeight * 0.5;
+        bool zActive = _heightFilterEnabled && _hasPlayer;
 
         foreach (var hit in _hits)
         {
             double sx = halfW + (-hit.X - _centerMapX) * s;
             double sy = halfH + (-hit.Y - _centerMapY) * s;
             double dSq = (sx - pt.X) * (sx - pt.X) + (sy - pt.Y) * (sy - pt.Y);
-            if (dSq < bestDistSq)
+            if (dSq >= maxRadiusSq) continue;
+
+            bool inBand = !zActive || MiniMapHeightFilter.ClassifyPoint(hit.Z, _playerZ, _heightFilterRange, true) == HeightBand.InBand;
+            if (bestId is null || (inBand && !bestInBand) || (inBand == bestInBand && dSq < bestDistSq))
             {
                 bestDistSq = dSq;
                 bestId = hit.SpawnId;
+                bestInBand = inBand;
             }
         }
 
@@ -420,22 +585,37 @@ public sealed class MiniMapCanvas : FrameworkElement
                 double sx = halfW + (-row.X - _centerMapX) * s;
                 double sy = halfH + (-row.Y - _centerMapY) * s;
                 double dSq = (sx - pt.X) * (sx - pt.X) + (sy - pt.Y) * (sy - pt.Y);
-                if (dSq < bestDistSq)
+                if (dSq >= maxRadiusSq) continue;
+
+                bool inBand = !zActive || MiniMapHeightFilter.ClassifyPoint(row.Z, _playerZ, _heightFilterRange, true) == HeightBand.InBand;
+                if (bestId is null || (inBand && !bestInBand) || (inBand == bestInBand && dSq < bestDistSq))
                 {
                     bestDistSq = dSq;
                     bestId = row.SpawnId;
+                    bestInBand = inBand;
                 }
             }
         }
 
-        if (bestId != _hoveredSpawnId)
+        bool hoveringWaypoint = false;
+        if (bestId is null && _waypoint is { } wp)
+        {
+            double wx = halfW + (-wp.X - _centerMapX) * s;
+            double wy = halfH + (-wp.Y - _centerMapY) * s;
+            double dSq = (wx - pt.X) * (wx - pt.X) + (wy - pt.Y) * (wy - pt.Y);
+            if (dSq < maxRadiusSq)
+                hoveringWaypoint = true;
+        }
+
+        if (bestId != _hoveredSpawnId || hoveringWaypoint != _hoveringWaypoint)
         {
             _hoveredSpawnId = bestId;
-            _hoverPoint = bestId is not null ? pt : null;
+            _hoveringWaypoint = hoveringWaypoint;
+            _hoverPoint = (bestId is not null || hoveringWaypoint) ? pt : null;
             _overlayDirty = true;
             RedrawDirtyLayers();
         }
-        else if (bestId is not null)
+        else if (bestId is not null || hoveringWaypoint)
         {
             _hoverPoint = pt;
         }
@@ -456,17 +636,23 @@ public sealed class MiniMapCanvas : FrameworkElement
 
         Point click = e.GetPosition(this);
         const double hitRadiusSq = 12 * 12;
+        bool zActive = _heightFilterEnabled && _hasPlayer;
 
         TrackedHit? nearestHit = null;
+        bool bestHitInBand = false;
         double bestHitDistSq = hitRadiusSq;
         foreach (var hit in _hits)
         {
             Point pt = MapToScreen(-hit.X, -hit.Y);
             double dSq = (pt.X - click.X) * (pt.X - click.X) + (pt.Y - click.Y) * (pt.Y - click.Y);
-            if (dSq < bestHitDistSq)
+            if (dSq >= hitRadiusSq) continue;
+
+            bool inBand = !zActive || MiniMapHeightFilter.ClassifyPoint(hit.Z, _playerZ, _heightFilterRange, true) == HeightBand.InBand;
+            if (nearestHit is null || (inBand && !bestHitInBand) || (inBand == bestHitInBand && dSq < bestHitDistSq))
             {
                 bestHitDistSq = dSq;
                 nearestHit = hit;
+                bestHitInBand = inBand;
             }
         }
         if (nearestHit is not null)
@@ -490,16 +676,21 @@ public sealed class MiniMapCanvas : FrameworkElement
         if (!_showAllSpawns) return;
 
         SpawnRow? nearest = null;
+        bool bestRowInBand = false;
         double bestDistSq = hitRadiusSq;
 
         foreach (var row in _rows)
         {
             Point pt = MapToScreen(-row.X, -row.Y);
             double dSq = (pt.X - click.X) * (pt.X - click.X) + (pt.Y - click.Y) * (pt.Y - click.Y);
-            if (dSq < bestDistSq)
+            if (dSq >= hitRadiusSq) continue;
+
+            bool inBand = !zActive || MiniMapHeightFilter.ClassifyPoint(row.Z, _playerZ, _heightFilterRange, true) == HeightBand.InBand;
+            if (nearest is null || (inBand && !bestRowInBand) || (inBand == bestRowInBand && dSq < bestDistSq))
             {
                 bestDistSq = dSq;
                 nearest = row;
+                bestRowInBand = inBand;
             }
         }
 
@@ -540,11 +731,15 @@ public sealed class MiniMapCanvas : FrameworkElement
             _renderedHasPlayer = _hasPlayer;
             _renderedPlayerY = _playerY;
             _renderedPlayerX = _playerX;
+            _renderedPlayerZ = _playerZ;
             _renderedHeading = _playerHeading;
             _renderedNameMode = _nameMode;
             _renderedShowAllSpawns = _showAllSpawns;
             _renderedLabelMode = _labelMode;
             _renderedLabelFontSize = _labelFontSize;
+            _renderedHeightFilterEnabled = _heightFilterEnabled && _hasPlayer;
+            _renderedHeightFilterRange = _heightFilterRange;
+            _renderedWaypoint = _waypoint;
             CaptureFingerprints();
         }
     }
@@ -556,17 +751,27 @@ public sealed class MiniMapCanvas : FrameworkElement
         double halfW = ActualWidth * 0.5;
         double halfH = ActualHeight * 0.5;
 
-        if (_lineBuckets.Count > 0)
+        if (_inBandLineBuckets.Count > 0 || _outOfBandLineBuckets.Count > 0)
         {
-            if (_scaledPens.Count != _lineBuckets.Count || Math.Abs(s - _cachedPenScale) > 1e-4)
+            if (_inBandScaledPens.Count != _inBandLineBuckets.Count ||
+                _outOfBandScaledPens.Count != _outOfBandLineBuckets.Count ||
+                Math.Abs(s - _cachedPenScale) > 1e-4)
             {
-                _scaledPens.Clear();
+                _inBandScaledPens.Clear();
+                _outOfBandScaledPens.Clear();
                 double strokeW = Math.Max(1e-4, 1.15 / Math.Max(0.005, s));
-                foreach (var (brush, _) in _lineBuckets)
+                double fadedStrokeW = Math.Max(1e-4, 0.9 / Math.Max(0.005, s));
+                foreach (var (brush, _) in _inBandLineBuckets)
                 {
                     var pen = new Pen(brush, strokeW);
                     pen.Freeze();
-                    _scaledPens.Add(pen);
+                    _inBandScaledPens.Add(pen);
+                }
+                foreach (var (brush, _) in _outOfBandLineBuckets)
+                {
+                    var pen = new Pen(brush, fadedStrokeW);
+                    pen.Freeze();
+                    _outOfBandScaledPens.Add(pen);
                 }
                 _cachedPenScale = s;
             }
@@ -577,8 +782,10 @@ public sealed class MiniMapCanvas : FrameworkElement
                 halfH - _centerMapY * s);
             matrix.Freeze();
             dc.PushTransform(matrix);
-            for (int i = 0; i < _lineBuckets.Count; i++)
-                dc.DrawGeometry(null, _scaledPens[i], _lineBuckets[i].Geo);
+            for (int i = 0; i < _outOfBandLineBuckets.Count; i++)
+                dc.DrawGeometry(null, _outOfBandScaledPens[i], _outOfBandLineBuckets[i].Geo);
+            for (int i = 0; i < _inBandLineBuckets.Count; i++)
+                dc.DrawGeometry(null, _inBandScaledPens[i], _inBandLineBuckets[i].Geo);
             dc.Pop();
         }
 
@@ -592,9 +799,12 @@ public sealed class MiniMapCanvas : FrameworkElement
                 _labelsDirty = false;
             }
 
+            bool zActive = _heightFilterEnabled && _hasPlayer;
             for (int i = 0; i < labels.Count; i++)
             {
                 var lbl = labels[i];
+                if (zActive && MiniMapHeightFilter.ClassifyPoint(lbl.Z, _playerZ, _heightFilterRange, true) != HeightBand.InBand)
+                    continue;
                 double sx = halfW + (lbl.X - _centerMapX) * s;
                 double sy = halfH + (lbl.Y - _centerMapY) * s;
                 if (sx < -40 || sx > ActualWidth + 40 || sy < -20 || sy > ActualHeight + 20)
@@ -619,6 +829,7 @@ public sealed class MiniMapCanvas : FrameworkElement
         double halfW = ActualWidth * 0.5;
         double halfH = ActualHeight * 0.5;
         bool validCenter = double.IsFinite(_centerMapX) && double.IsFinite(_centerMapY);
+        bool zActive = _heightFilterEnabled && _hasPlayer;
 
         Point FastMapToScreen(double mapX, double mapY) =>
             validCenter && double.IsFinite(mapX) && double.IsFinite(mapY)
@@ -632,13 +843,18 @@ public sealed class MiniMapCanvas : FrameworkElement
                 Point pt = FastMapToScreen(-row.X, -row.Y);
                 if (pt.X < -8 || pt.X > ActualWidth + 8 || pt.Y < -8 || pt.Y > ActualHeight + 8)
                     continue;
-                var b = row.Kind switch
+                bool inBand = !zActive || MiniMapHeightFilter.ClassifyPoint(row.Z, _playerZ, _heightFilterRange, true) == HeightBand.InBand;
+                var b = (row.Kind, inBand) switch
                 {
-                    SpawnKind.Mob => _mobBrush,
-                    SpawnKind.Player => _playerBrush,
-                    _ => _petBrush,
+                    (SpawnKind.Mob, true) => _mobBrush,
+                    (SpawnKind.Player, true) => _playerBrush,
+                    (SpawnKind.Pet, true) => _petBrush,
+                    (SpawnKind.Mob, false) => _mobFadedBrush,
+                    (SpawnKind.Player, false) => _playerFadedBrush,
+                    _ => _petFadedBrush,
                 };
-                dc.DrawEllipse(b, null, pt, 2.5, 2.5);
+                double r = inBand ? 2.5 : 1.8;
+                dc.DrawEllipse(b, null, pt, r, r);
             }
         }
 
@@ -654,18 +870,65 @@ public sealed class MiniMapCanvas : FrameworkElement
             dc.Pop();
         }
 
-        if (_hits.Count > 0)
+        double effectiveFont = _labelMode == "compact_all"
+            ? Math.Max(8.5, _labelFontSize - 1.5)
+            : _labelFontSize;
+
+        if (_hits.Count > 0 || _waypoint is not null)
         {
             if (Math.Abs(dpi - _cachedHitLabelDpi) > 1e-3 || _pillTextCache.Count > 512)
             {
                 _pillTextCache.Clear();
                 _cachedHitLabelDpi = dpi;
             }
+        }
+        else if (_pillTextCache.Count > 0)
+        {
+            _pillTextCache.Clear();
+        }
 
-            double effectiveFont = _labelMode == "compact_all"
-                ? Math.Max(8.5, _labelFontSize - 1.5)
-                : _labelFontSize;
+        if (_waypoint is { } wp)
+        {
+            Point wpPt = FastMapToScreen(-wp.X, -wp.Y);
+            if (_hasPlayer)
+                dc.DrawLine(_waypointLeaderPen, playerPt, wpPt);
 
+            dc.DrawEllipse(_waypointHaloBrush, _waypointRingPen, wpPt, 7.5, 7.5);
+            var wpXform = new TranslateTransform(wpPt.X, wpPt.Y);
+            wpXform.Freeze();
+            dc.PushTransform(wpXform);
+            dc.DrawGeometry(_infoBrush, _playerPen, UnitDiamondGeo);
+            dc.Pop();
+
+            if (wpPt.X >= -20 && wpPt.X <= ActualWidth + 20 && wpPt.Y >= -20 && wpPt.Y <= ActualHeight + 20)
+            {
+                string wpName = string.IsNullOrWhiteSpace(wp.Label) ? _waypointDefaultLabel : wp.Label;
+                string wpPillText;
+                if (_hasPlayer)
+                {
+                    var dir = DirectionMath.Compute(_playerY, _playerX, _playerZ, _playerHeading, wp.Y, wp.X, wp.Z);
+                    string elev = MiniMapHeightFilter.ElevationGlyph(MiniMapHeightFilter.ClassifyPoint(wp.Z, _playerZ, _heightFilterRange, zActive));
+                    wpPillText = string.IsNullOrEmpty(elev)
+                        ? $"{wpName} · {dir.Distance3D:F0}"
+                        : $"{wpName} {elev} · {dir.Distance3D:F0}";
+                }
+                else
+                {
+                    wpPillText = wpName;
+                }
+
+                var ftWp = GetOrCreatePillText(wpPillText, effectiveFont, dpi);
+                double pillW = ftWp.Width + 8.0;
+                double pillH = ftWp.Height + 2.0;
+                double px = Math.Clamp(wpPt.X + 9, 2, Math.Max(2, ActualWidth - pillW - 2));
+                double py = Math.Clamp(wpPt.Y - pillH - 6, 2, Math.Max(2, ActualHeight - pillH - 2));
+                dc.DrawRoundedRectangle(_pillBgBrush, _waypointRingPen, new Rect(px, py, pillW, pillH), 3, 3);
+                dc.DrawText(ftWp, new Point(px + 4, py + 1));
+            }
+        }
+
+        if (_hits.Count > 0)
+        {
             _markersScratch.Clear();
             if (_markersScratch.Capacity < _hits.Count)
                 _markersScratch.Capacity = _hits.Count;
@@ -677,16 +940,24 @@ public sealed class MiniMapCanvas : FrameworkElement
                 if (i == 0 && _hasPlayer)
                     dc.DrawLine(_leaderPen, playerPt, pt);
 
+                var band = zActive ? MiniMapHeightFilter.ClassifyPoint(hit.Z, _playerZ, _heightFilterRange, true) : HeightBand.InBand;
+                bool outOfBand = band != HeightBand.InBand;
                 bool isAnnotated = IsHitAnnotated(hit);
+                if (outOfBand)
+                    dc.PushOpacity(0.50);
                 dc.DrawEllipse(_haloBrush, _ringPen, pt, i == 0 ? 8 : (isAnnotated ? 7 : 5.5), i == 0 ? 8 : (isAnnotated ? 7 : 5.5));
                 dc.DrawEllipse(i == 0 ? _accentBrush : _dangerBrush, null, pt, i == 0 ? 4.0 : 3.5, i == 0 ? 4.0 : 3.5);
+                if (outOfBand)
+                    dc.Pop();
 
                 string name = hit.Label(_nameMode);
+                string elev = MiniMapHeightFilter.ElevationGlyph(band);
+                string displayLabel = string.IsNullOrEmpty(elev) ? name : $"{name} {elev}";
                 _markersScratch.Add(new MiniMapHitMarker(
                     hit.SpawnId,
                     pt.X,
                     pt.Y,
-                    name,
+                    displayLabel,
                     NameMatcher.FoldName(name),
                     hit.Distance,
                     i == 0,
@@ -719,13 +990,11 @@ public sealed class MiniMapCanvas : FrameworkElement
                 dc.DrawText(ft, new Point(r.X + 4, r.Y + 1));
             }
         }
-        else if (_pillTextCache.Count > 0)
-        {
-            _pillTextCache.Clear();
-        }
 
         if (_hoveredSpawnId is uint hoveredId)
             DrawHoverPeek(dc, hoveredId, dpi);
+        else if (_hoveringWaypoint && _waypoint is { } hoveredWp)
+            DrawWaypointHoverPeek(dc, hoveredWp, dpi);
     }
 
     private FormattedText GetOrCreatePillText(string text, double fontSize, double dpi)
@@ -752,10 +1021,12 @@ public sealed class MiniMapCanvas : FrameworkElement
         string title;
         string? sub = null;
         Point anchor;
+        float targetZ;
 
         if (hit is not null)
         {
             anchor = MapToScreen(-hit.X, -hit.Y);
+            targetZ = hit.Z;
             string lv = hit.Level > 0 ? $"Lv{hit.Level} " : string.Empty;
             title = $"{lv}{hit.Label(_nameMode)} · {hit.Distance:F0}";
             string note = TrackEntry.FormatNoteSummary(hit.Annotations, 2);
@@ -779,8 +1050,19 @@ public sealed class MiniMapCanvas : FrameworkElement
                 return;
             }
             anchor = MapToScreen(-row.X, -row.Y);
+            targetZ = row.Z;
             string lv = row.Level > 0 ? $"Lv{row.Level} " : string.Empty;
             title = $"{lv}{row.Label(_nameMode)} · {row.Distance:F0}";
+        }
+
+        if (_hasPlayer && float.IsFinite(targetZ))
+        {
+            float dz = targetZ - _playerZ;
+            if (Math.Abs(dz) >= 5f)
+            {
+                string dzText = dz >= 0 ? $"ΔZ +{dz:F0}" : $"ΔZ {dz:F0}";
+                sub = string.IsNullOrEmpty(sub) ? dzText : $"{dzText} · {sub}";
+            }
         }
 
         if (_hoverPoint is Point hp)
@@ -795,6 +1077,34 @@ public sealed class MiniMapCanvas : FrameworkElement
             }
         }
 
+        DrawHoverPeekBox(dc, anchor, title, sub, _ringPen, dpi);
+    }
+
+    private void DrawWaypointHoverPeek(DrawingContext dc, MiniMapWaypoint wp, double dpi)
+    {
+        Point anchor = MapToScreen(-wp.X, -wp.Y);
+        if (_hoverPoint is Point hp)
+        {
+            double dx = anchor.X - hp.X;
+            double dy = anchor.Y - hp.Y;
+            if (dx * dx + dy * dy > 18.0 * 18.0)
+            {
+                _hoveringWaypoint = false;
+                _hoverPoint = null;
+                return;
+            }
+        }
+
+        string wpName = string.IsNullOrWhiteSpace(wp.Label) ? _waypointDefaultLabel : wp.Label;
+        string title = _hasPlayer
+            ? $"{wpName} · {DirectionMath.Compute(_playerY, _playerX, _playerZ, _playerHeading, wp.Y, wp.X, wp.Z).Distance3D:F0}"
+            : wpName;
+        string sub = string.Format(CultureInfo.InvariantCulture, "{0:F1}, {1:F1}, {2:F1}", wp.Y, wp.X, wp.Z);
+        DrawHoverPeekBox(dc, anchor, title, sub, _waypointRingPen, dpi);
+    }
+
+    private void DrawHoverPeekBox(DrawingContext dc, Point anchor, string title, string? sub, Pen borderPen, double dpi)
+    {
         FormattedText ftTitle;
         FormattedText? ftSub;
         if (_cachedHoverText is { } cached &&
@@ -826,7 +1136,7 @@ public sealed class MiniMapCanvas : FrameworkElement
         double px = Math.Clamp(ax + 10, 2, Math.Max(2, ActualWidth - boxW - 2));
         double py = Math.Clamp(ay - boxH - 6, 2, Math.Max(2, ActualHeight - boxH - 2));
 
-        dc.DrawRoundedRectangle(_pillBgBrush, _ringPen, new Rect(px, py, boxW, boxH), 4, 4);
+        dc.DrawRoundedRectangle(_pillBgBrush, borderPen, new Rect(px, py, boxW, boxH), 4, 4);
         dc.DrawText(ftTitle, new Point(px + 6, py + 3));
         if (ftSub is not null)
             dc.DrawText(ftSub, new Point(px + 6, py + 4 + ftTitle.Height));
@@ -853,8 +1163,12 @@ public sealed class MiniMapCanvas : FrameworkElement
         _mobBrush = UiHelpers.TryBrush("MobDotBrush", Colors.IndianRed);
         _playerBrush = UiHelpers.TryBrush("PlayerDotBrush", Colors.CornflowerBlue);
         _petBrush = UiHelpers.TryBrush("PetDotBrush", Colors.MediumSeaGreen);
+        _mobFadedBrush = MakeAlphaBrush(_mobBrush, 58, Colors.IndianRed);
+        _playerFadedBrush = MakeAlphaBrush(_playerBrush, 58, Colors.CornflowerBlue);
+        _petFadedBrush = MakeAlphaBrush(_petBrush, 58, Colors.MediumSeaGreen);
         _goodBrush = UiHelpers.TryBrush("GoodBrush", Colors.LimeGreen);
         _accentBrush = UiHelpers.TryBrush("AccentBrush", Colors.Gold);
+        _infoBrush = UiHelpers.TryBrush("InfoBrush", Color.FromRgb(56, 189, 248));
         _dangerBrush = UiHelpers.TryBrush("DangerBrush", Colors.IndianRed);
         _textBrush = UiHelpers.TryBrush("TextPrimaryBrush", Colors.White);
 
@@ -864,12 +1178,8 @@ public sealed class MiniMapCanvas : FrameworkElement
         pillBg.Freeze();
         _pillBgBrush = pillBg;
 
-        Color haloColor = _accentBrush is SolidColorBrush scb
-            ? Color.FromArgb(55, scb.Color.R, scb.Color.G, scb.Color.B)
-            : Color.FromArgb(55, 240, 184, 73);
-        var halo = new SolidColorBrush(haloColor);
-        halo.Freeze();
-        _haloBrush = halo;
+        _haloBrush = MakeAlphaBrush(_accentBrush, 55, Color.FromRgb(240, 184, 73));
+        _waypointHaloBrush = MakeAlphaBrush(_infoBrush, 55, Color.FromRgb(56, 189, 248));
 
         var pPen = new Pen(Brushes.White, 1.0);
         pPen.Freeze();
@@ -882,6 +1192,22 @@ public sealed class MiniMapCanvas : FrameworkElement
         var lPen = new Pen(_accentBrush, 1.1) { DashStyle = new DashStyle([4, 3], 0) };
         lPen.Freeze();
         _leaderPen = lPen;
+
+        var wrPen = new Pen(_infoBrush, 1.6);
+        wrPen.Freeze();
+        _waypointRingPen = wrPen;
+
+        var wlPen = new Pen(_infoBrush, 1.2) { DashStyle = new DashStyle([4, 3], 0) };
+        wlPen.Freeze();
+        _waypointLeaderPen = wlPen;
+    }
+
+    private static Brush MakeAlphaBrush(Brush source, byte alpha, Color fallback)
+    {
+        Color c = source is SolidColorBrush scb ? scb.Color : fallback;
+        var brush = new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B));
+        brush.Freeze();
+        return brush;
     }
 
     private static StreamGeometry CreateUnitArrowGeometry()
@@ -893,6 +1219,20 @@ public sealed class MiniMapCanvas : FrameworkElement
             ctx.LineTo(new Point(-5, 4), true, false);
             ctx.LineTo(new Point(0, 0), true, false);
             ctx.LineTo(new Point(5, 4), true, false);
+        }
+        geo.Freeze();
+        return geo;
+    }
+
+    private static StreamGeometry CreateUnitDiamondGeometry()
+    {
+        var geo = new StreamGeometry();
+        using (var ctx = geo.Open())
+        {
+            ctx.BeginFigure(new Point(0, -5.5), true, true);
+            ctx.LineTo(new Point(5.5, 0), true, false);
+            ctx.LineTo(new Point(0, 5.5), true, false);
+            ctx.LineTo(new Point(-5.5, 0), true, false);
         }
         geo.Freeze();
         return geo;
@@ -923,6 +1263,7 @@ public sealed class MiniMapCanvas : FrameworkElement
             if (h.SpawnId != prev.Id ||
                 SafeRoundInt(h.Y * 4.0) != prev.YQ ||
                 SafeRoundInt(h.X * 4.0) != prev.XQ ||
+                SafeRoundInt(h.Z) != prev.ZInt ||
                 SafeRoundInt(h.Distance) != prev.DistInt ||
                 IsHitAnnotated(h) != prev.IsAnnotated)
             {
@@ -943,6 +1284,7 @@ public sealed class MiniMapCanvas : FrameworkElement
             if (r.SpawnId != prev.Id ||
                 SafeRoundInt(r.Y) != prev.YQ ||
                 SafeRoundInt(r.X) != prev.XQ ||
+                SafeRoundInt(r.Z) != prev.ZInt ||
                 r.Kind != prev.Kind)
             {
                 return true;
@@ -961,11 +1303,11 @@ public sealed class MiniMapCanvas : FrameworkElement
         {
             var arr = _renderedHitFingerprint.Length == _hits.Count
                 ? _renderedHitFingerprint
-                : new (uint, int, int, int, bool)[_hits.Count];
+                : new (uint, int, int, int, int, bool)[_hits.Count];
             for (int i = 0; i < _hits.Count; i++)
             {
                 var h = _hits[i];
-                arr[i] = (h.SpawnId, SafeRoundInt(h.Y * 4.0), SafeRoundInt(h.X * 4.0), SafeRoundInt(h.Distance), IsHitAnnotated(h));
+                arr[i] = (h.SpawnId, SafeRoundInt(h.Y * 4.0), SafeRoundInt(h.X * 4.0), SafeRoundInt(h.Z), SafeRoundInt(h.Distance), IsHitAnnotated(h));
             }
             _renderedHitFingerprint = arr;
         }
@@ -978,11 +1320,11 @@ public sealed class MiniMapCanvas : FrameworkElement
         {
             var arr = _renderedSpawnFingerprint.Length == _rows.Count
                 ? _renderedSpawnFingerprint
-                : new (uint, int, int, SpawnKind)[_rows.Count];
+                : new (uint, int, int, int, SpawnKind)[_rows.Count];
             for (int i = 0; i < _rows.Count; i++)
             {
                 var r = _rows[i];
-                arr[i] = (r.SpawnId, SafeRoundInt(r.Y), SafeRoundInt(r.X), r.Kind);
+                arr[i] = (r.SpawnId, SafeRoundInt(r.Y), SafeRoundInt(r.X), SafeRoundInt(r.Z), r.Kind);
             }
             _renderedSpawnFingerprint = arr;
         }
@@ -990,19 +1332,33 @@ public sealed class MiniMapCanvas : FrameworkElement
 
     private void RebuildLineBuckets()
     {
-        _lineBuckets.Clear();
-        _scaledPens.Clear();
+        _inBandLineBuckets.Clear();
+        _outOfBandLineBuckets.Clear();
+        _inBandScaledPens.Clear();
+        _outOfBandScaledPens.Clear();
         _cachedPenScale = double.NaN;
+
+        bool zActive = _heightFilterEnabled && _hasPlayer && float.IsFinite(_playerZ);
+        _builtZFilterEnabled = zActive;
+        _builtZFilterRange = _heightFilterRange;
+        _builtZFilterCenterZ = zActive ? _playerZ : float.NaN;
+
         if (_mapData is null || _mapData.Lines.Count == 0)
             return;
 
-        var grouped = new Dictionary<uint, StreamGeometryContext>();
-        var geos = new Dictionary<uint, StreamGeometry>();
+        var inGrouped = new Dictionary<uint, StreamGeometryContext>();
+        var inGeos = new Dictionary<uint, StreamGeometry>();
+        var outGrouped = new Dictionary<uint, StreamGeometryContext>();
+        var outGeos = new Dictionary<uint, StreamGeometry>();
 
         try
         {
             foreach (var l in _mapData.Lines)
             {
+                bool inBand = !zActive || MiniMapHeightFilter.ClassifySegment(l.Z1, l.Z2, _playerZ, _heightFilterRange, true) == HeightBand.InBand;
+                var grouped = inBand ? inGrouped : outGrouped;
+                var geos = inBand ? inGeos : outGeos;
+
                 var (r, g, b) = NormalizeLineColor(l.R, l.G, l.B, _isLightTheme);
                 uint key = ((uint)r << 16) | ((uint)g << 8) | b;
                 if (!grouped.TryGetValue(key, out var ctx))
@@ -1016,27 +1372,43 @@ public sealed class MiniMapCanvas : FrameworkElement
                 ctx.LineTo(new Point(l.X2, l.Y2), true, false);
             }
 
-            foreach (var (key, ctx) in grouped)
-            {
-                ctx.Close();
-                var geo = geos[key];
-                geo.Freeze();
-                byte r = (byte)((key >> 16) & 0xFF);
-                byte g = (byte)((key >> 8) & 0xFF);
-                byte b = (byte)(key & 0xFF);
-                var brush = new SolidColorBrush(Color.FromArgb(200, r, g, b));
-                brush.Freeze();
-                _lineBuckets.Add((brush, geo));
-            }
-            grouped.Clear();
+            FlushLineBuckets(inGrouped, inGeos, (byte)(zActive ? 215 : 200), _inBandLineBuckets);
+            FlushLineBuckets(outGrouped, outGeos, 36, _outOfBandLineBuckets);
         }
         finally
         {
-            foreach (var ctx in grouped.Values)
-            {
-                try { ctx.Close(); }
-                catch { }
-            }
+            CloseRemainingContexts(inGrouped);
+            CloseRemainingContexts(outGrouped);
+        }
+    }
+
+    private static void FlushLineBuckets(
+        Dictionary<uint, StreamGeometryContext> grouped,
+        Dictionary<uint, StreamGeometry> geos,
+        byte alpha,
+        List<(Brush Brush, StreamGeometry Geo)> target)
+    {
+        foreach (var (key, ctx) in grouped)
+        {
+            ctx.Close();
+            var geo = geos[key];
+            geo.Freeze();
+            byte r = (byte)((key >> 16) & 0xFF);
+            byte g = (byte)((key >> 8) & 0xFF);
+            byte b = (byte)(key & 0xFF);
+            var brush = new SolidColorBrush(Color.FromArgb(alpha, r, g, b));
+            brush.Freeze();
+            target.Add((brush, geo));
+        }
+        grouped.Clear();
+    }
+
+    private static void CloseRemainingContexts(Dictionary<uint, StreamGeometryContext> grouped)
+    {
+        foreach (var ctx in grouped.Values)
+        {
+            try { ctx.Close(); }
+            catch { }
         }
     }
 

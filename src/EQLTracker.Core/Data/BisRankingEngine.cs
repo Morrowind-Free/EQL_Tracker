@@ -41,7 +41,7 @@ public static partial class BisRankingEngine
         "lakeofillomen", "warslikswood", "dalnir", "dreadlands", "karnor",
         "frontiermtns", "droga", "nurga", "burningwood", "chardok", "skyfire",
         "veeshan", "emeraldjungle", "citymist", "trakanon", "sebilis",
-        "overthere", "charasis", "firiona", "timorous", "newsebilisexpedition",
+        "overthere", "charasis", "firiona", "timorous",
     };
 
     private enum FocusTier
@@ -372,9 +372,6 @@ public static partial class BisRankingEngine
         if (item.Era == ExpansionEra.Kunark)
             score += 12.0;
 
-        if (item.InstanceMode == DropInstanceType.Raid)
-            score += 8.0;
-
         return Math.Round(score, 1);
     }
 
@@ -453,9 +450,6 @@ public static partial class BisRankingEngine
 
         if (item.Era == ExpansionEra.Kunark)
             score += 8.0;
-
-        if (item.InstanceMode == DropInstanceType.Raid)
-            score += 6.0;
 
         return Math.Round(score, 1);
     }

@@ -31,6 +31,7 @@ public enum GuideChipAction
     CopyLoc = 1,
     CopySay = 2,
     TrackPh = 3,
+    TrackNpc = 4,
 }
 
 public sealed class GuideChipVm(
@@ -39,7 +40,9 @@ public sealed class GuideChipVm(
     GuideChipAction action,
     string payload,
     string? wikiTitle,
-    string zoneName) : ObservableItem
+    string zoneName,
+    string? tagPrefix = null,
+    string? stepId = null) : ObservableItem
 {
     private string _displayText = displayText;
 
@@ -49,6 +52,8 @@ public sealed class GuideChipVm(
     public string Payload { get; } = payload;
     public string? WikiTitle { get; } = wikiTitle;
     public string ZoneName { get; } = zoneName;
+    public string? TagPrefix { get; } = tagPrefix;
+    public string? StepId { get; } = stepId;
 }
 
 public sealed class GuideCardVm(
@@ -149,7 +154,6 @@ public partial class GuideWindow : Window
     private AppSettings _settings;
     private TrackerUiSnapshot? _latestSnapshot;
     private GuideTabKind _activeTab = GuideTabKind.Epic;
-    private string _instanceFilter = "All";
     private bool _bisGroupByMob = true;
     private string _lastAutoZoneKey = string.Empty;
     private bool _geometryDirty;
@@ -311,7 +315,6 @@ public partial class GuideWindow : Window
             if (!string.Equals(zoneKey, prevZoneKey, StringComparison.OrdinalIgnoreCase))
             {
                 _lastAutoZoneKey = zoneKey;
-                _instanceFilter = snap.IsRaidInstance ? "Raid" : "Normal";
                 if (IsVisible)
                 {
                     SyncTabAndFilterChrome();
@@ -533,9 +536,6 @@ public partial class GuideWindow : Window
         TabBis.Content = Strings.Get("BtnBis", lang);
         BtnSyncZone.Content = Strings.Get(_syncService.IsManualSyncRunning ? "BtnSyncingShort" : "BtnSyncZoneShort", lang);
         BtnClearTab.Content = Strings.Get("BtnClearTab", lang);
-        BtnModeAll.Content = Strings.Get("InstanceAll", lang);
-        BtnModeNormal.Content = Strings.Get("InstanceNormal", lang);
-        BtnModeRaid.Content = Strings.Get("InstanceRaid", lang);
         ChkAllZones.Content = Strings.Get("ChkAllZones", lang);
         FilterPlaceholder.Text = Strings.Get("GuideFilterPlaceholder", lang);
         BtnBisGroupMode.Content = Strings.Get(_bisGroupByMob ? "BisGroupByMob" : "BisListByItem", lang);
@@ -564,10 +564,6 @@ public partial class GuideWindow : Window
             TabEpic.IsChecked = _activeTab == GuideTabKind.Epic;
             TabRace.IsChecked = _activeTab == GuideTabKind.Race;
             TabBis.IsChecked = _activeTab == GuideTabKind.BiS;
-
-            BtnModeAll.IsChecked = _instanceFilter == "All";
-            BtnModeNormal.IsChecked = _instanceFilter == "Normal";
-            BtnModeRaid.IsChecked = _instanceFilter == "Raid";
 
             BtnEraKunark.IsChecked = _settings.BisEra != "classic50";
             BtnEraClassic.IsChecked = _settings.BisEra == "classic50";
@@ -604,11 +600,10 @@ public partial class GuideWindow : Window
         string lang = _settings.Language;
         if (_latestSnapshot is { State: TrackerConnectionState.Connected } snap)
         {
-            string modeTag = snap.IsRaidInstance
-                ? Strings.Get("InstanceRaid", lang)
-                : Strings.Get("InstanceNormal", lang);
             string zName = string.IsNullOrEmpty(snap.CanonicalZoneName) ? snap.EffectiveZoneName : snap.CanonicalZoneName;
-            ZoneTitleText.Text = $"{zName} ({modeTag})";
+            ZoneTitleText.Text = snap.IsRaidInstance
+                ? $"{zName} ({Strings.Get("InstanceRaid", lang)})"
+                : zName;
         }
         else
         {
@@ -723,6 +718,12 @@ public partial class GuideWindow : Window
                     bool phTracked = activeSourceIds.Contains(phSourceId);
                     chip.DisplayText = phTracked ? $"✓ PH: {chip.Payload}" : $"+ PH: {chip.Payload}";
                 }
+                else if (chip.Action == GuideChipAction.TrackNpc && chip.StepId is not null)
+                {
+                    string npcSourceId = MakeExtraNpcSourceId(chip.StepId, chip.Payload);
+                    bool npcTracked = activeSourceIds.Contains(npcSourceId);
+                    chip.DisplayText = npcTracked ? $"✓ {chip.Payload}" : $"+ {chip.Payload}";
+                }
             }
         }
         UpdateZoneHeader();
@@ -750,7 +751,6 @@ public partial class GuideWindow : Window
         foreach (var step in steps)
         {
             if (!_epicSelectedClasses.Contains(step.ClassCode)) continue;
-            if (!MatchesInstanceFilter(step.IsRaid)) continue;
             if (!MatchesQuery(query, step.TargetNpc, step.Summary, step.ZoneName, step.ClassName) &&
                 (string.IsNullOrEmpty(query) || !step.Items.Any(i => i.Contains(query, StringComparison.OrdinalIgnoreCase))))
                 continue;
@@ -777,13 +777,35 @@ public partial class GuideWindow : Window
             {
                 new(step.ClassCode, accentSoft, accent),
                 new($"#{step.StepNumber}", cardBg, muted),
-                new(step.IsRaid ? Strings.Get("InstanceRaid", lang) : Strings.Get("InstanceNormal", lang), step.IsRaid ? warnSoft : cardBg, step.IsRaid ? warn : muted),
-                new(KindTagText(step.TargetKind, lang), cardBg, muted),
             };
+            if (step.IsRaid)
+                badges.Add(new(Strings.Get("InstanceRaid", lang), warnSoft, warn));
+            badges.Add(new(KindTagText(step.TargetKind, lang), cardBg, muted));
             if (!trackable)
                 badges.Add(new(Strings.Get("EpicNoteOnlyBadge", lang), cardBg, muted));
 
             var chips = BuildChips(step.Items, step.ItemWikiTitles, step.ZoneName, step.CoordsText, step.SayPhrases, lang);
+            if (step.AdditionalNpcs is { Count: > 0 } extraNpcs)
+            {
+                for (int ei = 0; ei < extraNpcs.Count; ei++)
+                {
+                    string extraNpc = extraNpcs[ei];
+                    string? extraWiki = step.AdditionalNpcWikiTitles is { Count: > 0 } wikis && ei < wikis.Count
+                        ? (string.IsNullOrEmpty(wikis[ei]) ? null : wikis[ei])
+                        : extraNpc;
+                    string extraSourceId = MakeExtraNpcSourceId(step.Id, extraNpc);
+                    bool extraTracked = activeSourceIds.Contains(extraSourceId);
+                    chips.Add(new GuideChipVm(
+                        extraTracked ? $"✓ {extraNpc}" : $"+ {extraNpc}",
+                        string.Format(Strings.Get("TipTrackNpcFmt", lang), extraNpc),
+                        GuideChipAction.TrackNpc,
+                        extraNpc,
+                        extraWiki,
+                        step.ZoneName,
+                        step.ClassCode,
+                        step.Id));
+                }
+            }
             var npcSummary = hasNpc
                 ? (_cacheStore.FindNpc(step.TargetNpc) ?? _cacheStore.FindNpc(step.NpcWikiTitle))
                 : null;
@@ -817,7 +839,6 @@ public partial class GuideWindow : Window
         foreach (var item in items)
         {
             if (!_selectedRaces.Contains(item.RaceSlug)) continue;
-            if (!MatchesInstanceFilter(item.IsRaid)) continue;
             if (!MatchesQuery(query, item.TargetNpc, item.RaceName, item.Summary, item.ZoneName, item.RouteNotes))
                 continue;
 
@@ -870,8 +891,6 @@ public partial class GuideWindow : Window
         foreach (var item in items)
         {
             if (bisOnly && !item.IsEndgameBiS) continue;
-            if (_instanceFilter == "Normal" && item.InstanceMode == DropInstanceType.Raid) continue;
-            if (_instanceFilter == "Raid" && item.InstanceMode == DropInstanceType.Normal) continue;
             if (!MatchesSlotFilter(item, selectedSlot)) continue;
             if (!MatchesClassFilter(item.Classes)) continue;
             if (bisOnly &&
@@ -903,8 +922,6 @@ public partial class GuideWindow : Window
                 string npcName = first.DropNpc;
                 string sourceId = $"bis:mob:{NameMatcher.FoldName(npcName)}";
                 bool isChecked = activeSourceIds.Contains(sourceId);
-                bool hasRaid = grp.Any(x => x.InstanceMode == DropInstanceType.Raid);
-                bool hasNormal = grp.Any(x => x.InstanceMode == DropInstanceType.Normal);
 
                 var orderedItems = grp.OrderByDescending(x => x.PowerScore).ToList();
                 string itemNames = string.Join(", ", orderedItems.Select(x => x.ItemName).Distinct().Take(3));
@@ -916,10 +933,10 @@ public partial class GuideWindow : Window
                     first.NpcWikiTitle,
                     orderedItems.Select(x => x.ItemWikiTitle).Distinct().ToArray());
 
-                var badges = new List<GuideBadgeVm>();
-                if (hasRaid) badges.Add(new(Strings.Get("InstanceRaid", lang), warnSoft, warn));
-                if (hasNormal) badges.Add(new(Strings.Get("InstanceNormal", lang), cardBg, muted));
-                badges.Add(new($"{orderedItems.Count} BiS", accentSoft, accent));
+                var badges = new List<GuideBadgeVm>
+                {
+                    new($"{orderedItems.Count} BiS", accentSoft, accent),
+                };
 
                 var chips = new List<GuideChipVm>(Math.Min(10, orderedItems.Count + 2));
                 foreach (var b in orderedItems.Take(8))
@@ -958,11 +975,6 @@ public partial class GuideWindow : Window
                 badges.Add(new($"#{b.GlobalSlotRank}", accentSoft, accent));
             if (!string.IsNullOrEmpty(b.Slot))
                 badges.Add(new(b.Slot, accentSoft, accent));
-            badges.Add(new(
-                b.InstanceMode == DropInstanceType.Raid ? Strings.Get("InstanceRaid", lang) :
-                (b.InstanceMode == DropInstanceType.Normal ? Strings.Get("InstanceNormal", lang) : "?"),
-                b.InstanceMode == DropInstanceType.Raid ? warnSoft : cardBg,
-                b.InstanceMode == DropInstanceType.Raid ? warn : muted));
 
             string statPreview = string.Join(" · ", b.StatLines.Where(l =>
                 !l.StartsWith("Slot:", StringComparison.OrdinalIgnoreCase) &&
@@ -1076,12 +1088,8 @@ public partial class GuideWindow : Window
     private static string MakePhSourceId(string phNpc, string? namedNpc) =>
         $"ph:{NameMatcher.FoldName(phNpc)}:{NameMatcher.FoldName(namedNpc)}";
 
-    private bool MatchesInstanceFilter(bool isRaid) => _instanceFilter switch
-    {
-        "Normal" => !isRaid,
-        "Raid" => isRaid,
-        _ => true,
-    };
+    private static string MakeExtraNpcSourceId(string stepId, string npcName) =>
+        $"epic:{stepId}:npc:{NameMatcher.FoldName(npcName)}";
 
     private static bool MatchesSlotFilter(BisItemInfo item, string selectedSlot)
     {
@@ -1202,6 +1210,8 @@ public partial class GuideWindow : Window
                 _hoverService.ScheduleItemHover(el, chip.Payload, chip.WikiTitle, chip.ZoneName);
             else if (chip.Action == GuideChipAction.TrackPh)
                 _hoverService.ScheduleNpcHover(el, chip.Payload, chip.Payload, null, chip.ZoneName);
+            else if (chip.Action == GuideChipAction.TrackNpc)
+                _hoverService.ScheduleNpcHover(el, chip.Payload, chip.WikiTitle, null, chip.ZoneName);
         }
     }
 
@@ -1243,6 +1253,23 @@ public partial class GuideWindow : Window
             {
                 var kind = _activeTab == GuideTabKind.BiS ? TrackAnnotationKind.BiS : TrackAnnotationKind.Epic;
                 var ann = new TrackAnnotation(sourceId, kind, "PH", chip.WikiTitle ?? string.Empty, chip.Payload);
+                TrackTargetRequested?.Invoke(chip.Payload, ann, TrackMatchMode.Exact);
+            }
+        }
+        else if (chip.Action == GuideChipAction.TrackNpc && chip.StepId is not null)
+        {
+            string sourceId = MakeExtraNpcSourceId(chip.StepId, chip.Payload);
+            bool alreadyTracked = GetActiveTrackEntries()
+                .Any(entry => entry.Annotations is { Count: > 0 } anns && anns.Any(a => string.Equals(a.SourceId, sourceId, StringComparison.Ordinal)));
+
+            if (alreadyTracked)
+            {
+                UntrackSourceRequested?.Invoke(TrackEntry.MakeKey(chip.Payload, TrackMatchMode.Exact), sourceId);
+            }
+            else
+            {
+                string tag = string.IsNullOrEmpty(chip.TagPrefix) ? "EPIC" : $"EPIC·{chip.TagPrefix}";
+                var ann = new TrackAnnotation(sourceId, TrackAnnotationKind.Epic, tag, chip.ZoneName, chip.WikiTitle);
                 TrackTargetRequested?.Invoke(chip.Payload, ann, TrackMatchMode.Exact);
             }
         }
@@ -1290,16 +1317,6 @@ public partial class GuideWindow : Window
         {
             _hoverService.HideImmediate();
             _activeTab = next;
-            SyncTabAndFilterChrome();
-            RebuildResults();
-        }
-    }
-
-    private void InstanceFilter_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is ToggleButton { Tag: string mode })
-        {
-            _instanceFilter = mode;
             SyncTabAndFilterChrome();
             RebuildResults();
         }

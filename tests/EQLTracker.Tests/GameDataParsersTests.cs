@@ -260,6 +260,110 @@ public sealed class GameDataParsersTests
         var chardokRaid = ZoneAliasRegistry.Resolve("chardok", "chardok", "Chardok", "Chardok (Raid)", 77);
         Assert.Equal(ZoneInstanceMode.Raid, chardokRaid.Mode);
         Assert.Equal("chardok::raid", chardokRaid.PresetZoneKey);
+
+        // Tomar's Terrorfields (replaces Firiona Vie in EQL), comma-qualified Epic zones, and BiS aliases
+        Assert.True(ZoneAliasRegistry.TryResolveByText("Tomar's Terrorfields (piece 3)", out var tomar));
+        Assert.Equal("firiona", tomar.BaseZoneKey);
+        Assert.Equal("tomars-terrorfields", tomar.ToolsSlug);
+
+        Assert.True(ZoneAliasRegistry.TryResolveByText("Timorous Deep, Ogres side", out var timorous));
+        Assert.Equal("timorous", timorous.BaseZoneKey);
+
+        Assert.True(ZoneAliasRegistry.TryResolveByText("Temple of Cazic-Thule", out var cazic));
+        Assert.Equal("cazicthule", cazic.BaseZoneKey);
+        Assert.Equal("temple-of-cazic-thule", cazic.ToolsSlug);
+
+        Assert.True(ZoneAliasRegistry.TryResolveByText("Highpass Keep", out var highkeep));
+        Assert.Equal("highkeep", highkeep.BaseZoneKey);
+        Assert.Equal("highpass-keep", highkeep.ToolsSlug);
+
+        Assert.True(ZoneAliasRegistry.TryResolveByText("Splitpaw Lair", out var paw));
+        Assert.Equal("paw", paw.BaseZoneKey);
+        Assert.Equal("splitpaw-lair", paw.ToolsSlug);
+
+        Assert.True(ZoneAliasRegistry.TryResolveByText("Mistmoore Castle", out var mist));
+        Assert.Equal("mistmoore", mist.BaseZoneKey);
+        Assert.Equal("mistmoore-castle", mist.ToolsSlug);
+
+        Assert.True(ZoneAliasRegistry.TryResolveByText("Kerra Island", out var kerra));
+        Assert.Equal("kerraridge", kerra.BaseZoneKey);
+        Assert.Equal("kerra-island", kerra.ToolsSlug);
+
+        Assert.True(ZoneAliasRegistry.TryResolveByText("New Sebilis Expedition", out var nse));
+        Assert.Equal("newsebilisexpedition", nse.BaseZoneKey);
+        Assert.Equal("new-sebilis-expedition", nse.ToolsSlug);
+    }
+
+    [Fact]
+    public void EpicQuestParser_CapturesAdditionalNpcs_AndExcludesThemFromSyntheticPh()
+    {
+        const string html = """
+            <script>
+            const CLASSES={ENC:["Enchanter"],SHM:["Shaman"]};
+            const WIKI_NAME={"a fire sprite":"a fire sprite"};
+            const NO_PAGE=new Set(["secret npc"]);
+            DATA.ENC=[["Tomar's Terrorfields (piece 3)",[[24,"[Nadia Starfeast] (old spot: -3872, 2525): show Jeb's Seal",{n:"Still here."}]]]];
+            DATA.SHM=[["Timorous Deep, Ogres side",[[9,"Target [a fire sprite] (901, 332) or [Secret NPC]; [Eejag] appears",{n:"Placeholder is a normal sprite."}]]]];
+            </script>
+            """;
+
+        var epics = EpicQuestParser.ParseHtml(html);
+
+        var nadia = Assert.Single(epics, e => e.ClassCode == "ENC" && e.StepNumber == 24);
+        Assert.Equal("firiona", nadia.CanonicalZoneKey);
+        Assert.Equal("Tomar's Terrorfields", nadia.ZoneName);
+        Assert.Equal("Nadia Starfeast", nadia.TargetNpc);
+        Assert.Null(nadia.AdditionalNpcs);
+
+        var shmStep = Assert.Single(epics, e => e.ClassCode == "SHM" && e.StepNumber == 9 && e.TargetKind != QuestTargetKind.Placeholder);
+        Assert.Equal("timorous", shmStep.CanonicalZoneKey);
+        Assert.Equal("a fire sprite", shmStep.TargetNpc);
+        Assert.NotNull(shmStep.AdditionalNpcs);
+        Assert.Equal(["Secret NPC", "Eejag"], shmStep.AdditionalNpcs);
+        Assert.NotNull(shmStep.AdditionalNpcWikiTitles);
+        Assert.Equal(["", "Eejag"], shmStep.AdditionalNpcWikiTitles);
+
+        var shmPh = Assert.Single(epics, e => e.ClassCode == "SHM" && e.TargetKind == QuestTargetKind.Placeholder);
+        Assert.Null(shmPh.AdditionalNpcs);
+    }
+
+    [Fact]
+    public void GameDataCacheStore_SchemaV4Migration_RemapsWrongZoneKeysAndDeletesStaleFiles()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"eql_cache_v4_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            var store = new GameDataCacheStore(tmp);
+            store.SaveEpics([
+                new EpicStepTarget("ENC-24", "ENC", "Enchanter", "Tomar's Terrorfields", "tomars_terrorfields", false, 24, "Nadia Starfeast", QuestTargetKind.Talk, [], "Show seal", "", "-3872, 2525", [], "Nadia Starfeast", []),
+                new EpicStepTarget("NEC-14", "NEC", "Necromancer", "Timorous Deep, Ogres side", "timorous_deep_ogres_side", false, 14, "Drendico Metalbones", QuestTargetKind.Talk, [], "Give symbol", "", "6476, 3838", [], "Drendico Metalbones", []),
+            ]);
+            store.SaveZoneBis("tomars_terrorfields",
+                [new BisItemInfo("Terror Blade", "terror-blade", BisCategory.Weapon, 1, "PRIMARY", ["WAR"], "MAGIC", ["Slot: PRIMARY"], "", "Boss", "Tomar's Terrorfields", "tomars_terrorfields", DropInstanceType.Normal, "Terror Blade", "Boss")],
+                []);
+            Assert.True(File.Exists(Path.Combine(tmp, "zones", "tomars_terrorfields.json.gz")));
+
+            File.WriteAllText(Path.Combine(tmp, "manifest.json"), """
+                {"SchemaVersion":3,"CachedZoneBisUtc":{"tomars_terrorfields":"2026-01-01T00:00:00Z"}}
+                """);
+
+            var migrated = new GameDataCacheStore(tmp);
+            migrated.LoadFromDisk();
+
+            Assert.Equal(4, migrated.GetManifest().SchemaVersion);
+            Assert.Null(migrated.GetManifest().EpicUpdatedUtc);
+            Assert.Single(migrated.GetEpicsForZone("firiona"));
+            Assert.Single(migrated.GetEpicsForZone("timorous"));
+            Assert.Empty(migrated.GetEpicsForZone("tomars_terrorfields"));
+            Assert.Single(migrated.GetBisForZone("firiona", BisEraMode.Kunark55));
+            Assert.False(File.Exists(Path.Combine(tmp, "zones", "tomars_terrorfields.json.gz")));
+            Assert.True(File.Exists(Path.Combine(tmp, "zones", "firiona.json.gz")));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
     }
 
     [Fact]

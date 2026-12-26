@@ -4,7 +4,7 @@
         xmlns:themes="clr-namespace:EQLTracker.App.UI.Themes"
         Title="Support EQL Tracker"
         Icon="pack://application:,,,/Assets/EQLTracker.ico"
-        Width="340" Height="410"
+        Width="346" SizeToContent="Height" MaxHeight="580"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -43,35 +43,43 @@
             </Border>
 
             <!-- Body -->
-            <StackPanel Grid.Row="1" Margin="16,2,16,10" HorizontalAlignment="Center">
+            <StackPanel Grid.Row="1" Margin="16,2,16,8" HorizontalAlignment="Center">
                 <TextBlock x:Name="DescText"
-                           Text="感谢使用 EQL Tracker！如果这款工具对你的游戏体验有所帮助，欢迎支持项目持续维护。"
+                           Text="感谢使用 EQL Tracker！如果这款工具对你有帮助，欢迎通过微信、支付宝或爱发电支持项目持续维护。"
                            FontSize="11.5"
                            Foreground="{DynamicResource TextSecondaryBrush}"
                            TextWrapping="Wrap"
                            TextAlignment="Center"
-                           Margin="0,0,0,12"/>
+                           Margin="0,0,0,10"/>
 
-                <!-- Payment Channel Tabs -->
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,12">
-                    <ToggleButton x:Name="BtnWeChat" Style="{StaticResource PillToggle}" Height="24" Padding="14,0" Margin="0,0,6,0"
-                                  IsChecked="True" Content="微信" Click="Channel_Click"/>
-                    <ToggleButton x:Name="BtnAlipay" Style="{StaticResource PillToggle}" Height="24" Padding="14,0"
-                                  Content="支付宝" Click="Channel_Click"/>
+                <!-- Channel Selector: WeChat | Alipay | Afdian -->
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,10">
+                    <ToggleButton x:Name="BtnWeChat" Style="{StaticResource PillToggle}" Height="24" Padding="12,0" Margin="0,0,6,0"
+                                  Content="微信" Tag="WeChat" Click="Channel_Click"/>
+                    <ToggleButton x:Name="BtnAlipay" Style="{StaticResource PillToggle}" Height="24" Padding="12,0" Margin="0,0,6,0"
+                                  Content="支付宝" Tag="Alipay" Click="Channel_Click"/>
+                    <ToggleButton x:Name="BtnAfdian" Style="{StaticResource PillToggle}" Height="24" Padding="12,0"
+                                  Content="爱发电" Tag="Afdian" Click="Channel_Click"/>
                 </StackPanel>
 
                 <!-- QR Code Card Area -->
-                <Border Width="206" Height="206"
-                        Background="{DynamicResource CardBgBrush}"
+                <Border x:Name="QrCardBorder"
+                        Width="244" Height="302"
+                        Background="White"
                         BorderBrush="{DynamicResource AccentBrush}"
                         BorderThickness="1"
                         CornerRadius="10"
-                        Padding="12">
-                    <Border BorderBrush="{DynamicResource DividerBrush}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="12">
-                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                        Padding="6">
+                    <Grid>
+                        <Image x:Name="QrImage"
+                               Stretch="Uniform"
+                               RenderOptions.BitmapScalingMode="HighQuality"
+                               SnapsToDevicePixels="True"/>
+                        <StackPanel x:Name="QrFallbackPanel"
+                                    Visibility="Collapsed"
+                                    VerticalAlignment="Center"
+                                    HorizontalAlignment="Center"
+                                    Margin="12">
                             <Border Width="42" Height="42" CornerRadius="21"
                                     Background="{DynamicResource AccentSoftBrush}"
                                     HorizontalAlignment="Center" Margin="0,0,0,10">
@@ -81,15 +89,39 @@
                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <TextBlock x:Name="QrPlaceholderText"
-                                       Text="该功能开发中，敬请期待"
-                                       FontSize="12.5"
+                                       Text="公开源码未内置个人收款码"
+                                       FontSize="11.5"
                                        FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       Foreground="#1E293B"
                                        TextWrapping="Wrap"
                                        TextAlignment="Center"/>
                         </StackPanel>
-                    </Border>
+                    </Grid>
                 </Border>
+
+                <TextBlock x:Name="ScanHintText"
+                           Text="使用微信扫一扫支持作者"
+                           FontSize="11"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           TextAlignment="Center"
+                           Margin="0,8,0,0"/>
+
+                <!-- Afdian Action Buttons -->
+                <StackPanel x:Name="AfdianActionsPanel" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0" Visibility="Collapsed">
+                    <Button x:Name="BtnOpenAfdian" Style="{StaticResource AccentBtn}" Height="26" Padding="12,0"
+                            Margin="0,0,6,0" Click="BtnOpenAfdian_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="LblOpenAfdian" Text="前往爱发电" FontSize="11.5" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                            <Path Data="{x:Static themes:IconPaths.ExternalLink}"
+                                  Stroke="{DynamicResource AccentBrush}"
+                                  StrokeThickness="1.6" Width="11" Height="11" Stretch="Uniform"
+                                  VerticalAlignment="Center" Margin="5,0,0,0"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnCopySponsorUrl" Style="{StaticResource ActionBtn}" Height="26" Padding="10,0"
+                            Content="复制链接" Click="BtnCopySponsorUrl_Click"/>
+                </StackPanel>
             </StackPanel>
 
             <!-- Footer -->

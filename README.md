@@ -13,6 +13,7 @@
     <img src="https://img.shields.io/badge/Memory-Strictly%20Read--Only-34D399?style=flat-square" alt="Strictly Read-Only" />
     <img src="https://img.shields.io/badge/UI-EN%20%2F%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-F0B849?style=flat-square" alt="Bilingual UI" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" /></a>
+    <a href="https://afdian.com/a/morrowind-free"><img src="https://img.shields.io/badge/Sponsor-Afdian-946CE6?style=flat-square" alt="Sponsor on Afdian" /></a>
   </p>
 </div>
 
@@ -83,8 +84,9 @@ pwsh -File scripts/publish.ps1
   - Rules and multi-source annotations (Manual, EPIC, Race, BiS, PH) are automatically saved and restored per zone/instance (`ZoneTrackPresets`), including pre-zone rules queued before entering a zone.
   - Plays a chime when a tracked target transitions from absent to present.
 - **EPIC / Races / BiS Guide & Local Wiki Cache**:
-  - Independent non-activating guide window (`[EPIC]`, `[Races]`, `[BiS]`) with per-class BiS ranking (`Kunark Lv55` / `Classic Lv50`), independent EPIC vs. BiS 16-class filters, race & multi-slot filters, Normal/Raid filtering, placeholder (PH) quick-track chips, `/way` & `/say` chips, and a shortcut to the external EPIC Route Planner (`eql-epic-atlas`).
+  - Independent non-activating guide window (`[EPIC]`, `[Races]`, `[BiS]`) with per-class BiS ranking (`Kunark Lv55` / `Classic Lv50`), independent EPIC vs. BiS 16-class filters, race & multi-slot filters, multi-NPC Epic step chips, placeholder (PH) quick-track chips, `/way` & `/say` chips, and a shortcut to the external EPIC Route Planner (`eql-epic-atlas`).
   - Polite, rate-limited GZip cache (`eqlegendstools.com` & `eqlwiki.com/api.php`) powering unified non-activating **Live Telemetry + EQL Wiki Hover Cards** (`WikiHoverCardService`) and row context menus (`Open EQL Wiki`, `Track / Untrack`, `Copy /way`, `Copy Name`).
+  - Built-in **Version & Auto-Update** via GitHub Releases with main-window update banner, optional mirror boost (with automatic fallback), strict HTTPS allowlisting, mandatory dual SHA-256 verification (ZIP + extracted executable), and one-click portable replacement in Settings.
 - **Live Spawn List**: Filter by kind (`NPC` / `Player` / `Pet`), level range, distance range, contain/exclude text, or tracked-only; sort by distance, level, or name; drag to reorder/resize columns; toggle display vs. internal names.
 - **Standalone Mini-Map**: Renders EverQuest `maps/*.txt` geometry and labels across map packs (`Default`, `Brewall`, `Good`, etc.) with zoom, pan, auto-center, optional all-spawn dots, anti-crowding label clustering (`Smart Cluster ×N`, `Nearest Only`, `Compact All`), hover peek, and click-to-track markers.
 - **Overlay Ergonomics & Unified Settings**: Non-activating focus behavior (keeps `eqgame.exe` active except when typing in inputs), collapsible mini pill bar, Dark/Light themes with 8 accent presets + custom `#RRGGBB` HEX and opacity (`35%–98%`), `en-US` / `zh-CN` UI, adaptive polling intervals, multi-client PID switcher, and system tray integration.
@@ -127,6 +129,10 @@ User settings, per-build offset cache, optional game-data cache, and error logs 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines, testing, and regenerating documentation screenshots.
 - Read [SECURITY.md](SECURITY.md) for our strictly read-only architecture guarantees and vulnerability reporting policy.
 - See [CHANGELOG.md](CHANGELOG.md) for release history.
+
+## Support
+
+If EQL Tracker improves your *EverQuest Legends* experience, you can support ongoing maintenance on [Afdian](https://afdian.com/a/morrowind-free).
 
 ## License
 

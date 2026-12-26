@@ -49,7 +49,7 @@
                 </DockPanel>
             </Border>
 
-            <!-- 2. Zone + Normal/Raid Context Bar -->
+            <!-- 2. Zone Context Bar -->
             <Border Grid.Row="1" Margin="10,0,10,6" Padding="9,7"
                     Background="{DynamicResource CardBgBrush}"
                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8">
@@ -70,20 +70,9 @@
                                    VerticalAlignment="Center" Margin="0,0,8,0"/>
                     </DockPanel>
 
-                    <DockPanel Grid.Row="1" Margin="0,6,0,0" LastChildFill="False">
-                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                            <ToggleButton x:Name="BtnModeAll" Style="{StaticResource PillToggle}" Height="21" MinWidth="46" Padding="7,0" FontSize="10.5"
-                                          Margin="0,0,3,0" Content="全部" Click="InstanceFilter_Click" Tag="All"/>
-                            <ToggleButton x:Name="BtnModeNormal" Style="{StaticResource PillToggle}" Height="21" MinWidth="46" Padding="7,0" FontSize="10.5"
-                                          Margin="0,0,3,0" Content="普通本" Click="InstanceFilter_Click" Tag="Normal"/>
-                            <ToggleButton x:Name="BtnModeRaid" Style="{StaticResource PillToggle}" Height="21" MinWidth="46" Padding="7,0" FontSize="10.5"
-                                          Content="Raid本" Click="InstanceFilter_Click" Tag="Raid"/>
-                        </StackPanel>
-
-                        <CheckBox x:Name="ChkAllZones" DockPanel.Dock="Right" Content="显示全部地图" FontSize="10.5"
-                                  Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"
-                                  Checked="FilterControl_Changed" Unchecked="FilterControl_Changed"/>
-                    </DockPanel>
+                    <CheckBox x:Name="ChkAllZones" Grid.Row="1" Margin="0,5,0,0" Content="显示全部地图" FontSize="10.5"
+                              Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Left"
+                              Checked="FilterControl_Changed" Unchecked="FilterControl_Changed"/>
 
                     <StackPanel x:Name="SyncFeedbackPanel" Grid.Row="2" Visibility="Collapsed" Margin="0,6,0,0">
                         <ProgressBar x:Name="SyncProgressBar" Height="4" Minimum="0" Maximum="100" Value="0"

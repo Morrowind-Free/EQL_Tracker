@@ -115,7 +115,7 @@ Look at the **status dot** next to the title in the top-left corner:
 | 🔔 | **Chime** | Enable or mute the sound alert when a tracked target spawns |
 | 📌 | **Always on Top** | Keep the overlay pinned above the game window |
 | ⚙️ | **Settings** | Open the Settings window (Theme, Accent Color, Language, Opacity, Refresh & Cache Sync) |
-| ❤️ | **Donate** | Open the Support / Donate popover (can be hidden in Settings) |
+| ❤️ | **Donate** | Open the Support / Donate window with WeChat, Alipay & Afdian options (can be hidden in Settings) |
 | ▲ / ▼ | **Collapse / Expand** | Fold into a compact single-line mini pill (or **double-click** the header) |
 | ✕ | **Close** | Exit EQL Tracker and flush settings & zone presets |
 
@@ -192,9 +192,9 @@ Click **`EPIC`**, **`Races`**, or **`BiS`** above the search bar to open the non
 ![EPIC / Races / BiS Guide & BiS Ranking](images/guide-annotated-en.png)
 
 - **① Mode Tabs (`EPIC` / `Races` / `BiS`)**: Switch freely between class Epic chains, 16 race unlock routes, and ranked BiS item drops.
-- **② Zone Context, Normal/Raid & Cache Controls**: Automatically detects your current zone and defaults the instance filter to **Normal** or **Raid**. Toggle **`All Zones`** to search across the entire world, click **`Sync Zone`** to fetch live data for the current zone, or click **`Clear Tab`** to clear tracks created from that tab.
+- **② Zone Context & Cache Controls**: Automatically detects your current zone. Toggle **`All Zones`** to search across the entire world, click **`Sync Zone`** to fetch live data for the current zone, or click **`Clear Tab`** to clear tracks created from that tab.
 - **③ Route Planner & Independent 16-Class Filter**: On the **EPIC** tab, click **`Route Planner`** to open the external multi-class planner (`eql-epic-atlas`), and use the 16-class chips to filter Epic steps (persisted independently in `GuideEpicSelectedClasses`). On the **Races** tab, filter across all 16 race unlock quests.
-- **④ Interactive Cards, `+ PH` & Command Chips**: Check any entry to add annotated tracking (e.g. `[EPIC·MAG]`, `[BiS]`), click item chips or entity titles to inspect/open EQL Wiki pages, click **`+ PH: <name>`** chips to track placeholders directly, or click **`/way`** / **`/say`** chips to copy commands.
+- **④ Interactive Cards, Multi-NPC, `+ PH` & Command Chips**: Check any entry to add annotated tracking (e.g. `[EPIC·MAG]`, `[BiS]`), click secondary NPC chips on multi-NPC Epic steps or **`+ PH: <name>`** chips to track placeholders directly, click item chips or entity titles to inspect/open EQL Wiki pages, or click **`/way`** / **`/say`** chips to copy commands.
 - **⑤ BiS Era, `BiS Only` & Grouping**: On the **BiS** tab, switch between **`Kunark Lv55`** (default, retains evergreen Classic gear) and **`Classic Lv50`** scoring eras, toggle **`BiS Only`**, and switch between **`By Mob`** and **`By Item`** layouts.
 - **⑥ Independent BiS Class Filter & Multi-Slot Dropdown**: Filter **BiS** independently across 16 classes (`GuideBisSelectedClasses`) and narrow by equipment slot (including multi-slot items).
 - **Local Wiki Cache & On-Demand Fetch**: When **Background cache sync** is enabled in Settings, EQL Tracker politely warms local GZip caches in the background (prioritizing your current zone and endgame zones) and enriches hover cards with **Fetch Wiki** on-demand fallback.
@@ -217,12 +217,18 @@ EQL Tracker resolves both standard zones and Raid/Group instances (`EQWorldData`
 
 In **Settings**, you can choose how tracked target labels render on the mini-map (`Smart Cluster`, `Nearest Only`, or `Compact All`) and adjust label font size (`8.5 – 12`). In `Smart Cluster`, nearby identically named targets collapse into a single `×N` badge with 8-slot collision avoidance, while hovering any dot shows an instant **Hover Peek** card.
 
+### 3D Dungeon Z-Filter & Temporary Waypoints
+
+- **Height Band Filtering (`Z`)**: Click **`Z`** in the mini-map header to reveal the `±ΔZ` range slider (`±5 – ±200`, default `±30`). Map lines and labels on your current elevation stay crisp while other dungeon floors fade for context. Tracked targets remain visible across all floors with `▲` / `▼` elevation badges.
+- **Right-Click Waypoints & `/way` Copy**: Right-click any point or spawn on the map to **Copy `/way Y, X, Z`** or **Set Waypoint Here**, placing a cyan diamond pin with a dashed leader line and live direction/distance/ΔZ readout (cleared automatically on disconnect or zone change).
+
 ### Map Legend & Controls
 
 | Symbol | Meaning |
 | :--- | :--- |
 | 🟢 **Green Arrow** | Your position and live facing direction |
 | 🟡 **Gold Halo + Dashed Line** | Nearest tracked target and leader line from your character |
+| 💠 **Cyan Diamond + Dashed Line** | Temporary user-placed waypoint pin and navigation leader line |
 | 🔴 **Red Marker + Pill** | Other matched tracked targets with name & distance |
 | 🔴 / 🔵 / 🟢 **Small Dots** | All filtered spawns when **All** is enabled (NPC / Player / Pet) |
 
@@ -231,6 +237,7 @@ In **Settings**, you can choose how tracked target labels render on the mini-map
 | **Mouse Wheel** | Smooth zoom centered on cursor (`0.2x – 20x`) |
 | **Left-Drag** | Pan the map freely (automatically pauses **Center** follow) |
 | **Left-Click Dot** | Track or untrack that spawn |
+| **Right-Click Map / Dot** | Open context menu to set/clear waypoint, copy `/way`, or track/untrack |
 | **Double-Click Map** | Re-enable **Center** and snap back to your character |
 | **Bottom-Right Grip** | Resize the mini-map window |
 
@@ -251,6 +258,7 @@ In **Settings**, you can choose how tracked target labels render on the mini-map
   - **③ Telemetry, Re-locate & Polling**: View current PID / client build / offset source (`pe-sig`, `cache`, or `fallback`), run **Re-locate Memory**, and configure **Adaptive refresh** and **Pause when collapsed**.
   - **④ Mini-Map Label Controls**: Choose `Smart Cluster` (`×N` clustering), `Nearest Only`, or `Compact All`, and adjust label font size (`8.5 – 12`).
   - **⑤ Local Cache & Wiki Sync**: Toggle **Background cache sync**, inspect cache size & entry counts, or trigger **Full Sync**, **Current Zone**, **EPIC Only**, **Races Only**, **BiS Only**, **Wiki Details**, **Cancel**, or **Clear Cache**.
+  - **⑥ Version & Auto-Update**: Toggle **Check for updates on startup**, choose the download source (**GitHub Direct**, **Mirror Boost** with automatic fallback, or **Custom HTTPS Mirror**), check GitHub Releases manually, skip a version, or click **Download & Update** to verify dual SHA-256 checksums and upgrade seamlessly (new versions also show a quick notification banner at the top of the main window).
 - **Multi-Client Switcher**: When multiple `eqgame.exe` instances are running, a **PID dropdown** appears in the header so you can switch clients cleanly.
 - **System Tray Menu**: Double-click the tray icon to show/hide the overlay, or right-click for **Show / Hide**, **Toggle Mini-Map**, **Toggle Light / Dark**, **Re-locate Memory**, **Reset Window Position**, and **Exit**.
 
@@ -265,7 +273,7 @@ All user data is stored under:
 ├── settings.json       # Language, theme, accent, opacity, window geometry, column layout, guide filters, and ZoneTrackPresets
 ├── offsets-cache.json  # Auto-located memory offsets (Schema v2) keyed by eqgame.exe SHA-256
 ├── cache/              # Optional GZip local cache
-│   ├── manifest.json         # Cache manifest (Schema v3) & sync timestamps
+│   ├── manifest.json         # Cache manifest (Schema v4) & sync timestamps
 │   ├── epic.json.gz          # Class Epic steps
 │   ├── races.json.gz         # 16 race unlock routes
 │   ├── zones-index.json.gz   # Canonical zone metadata & era flags

@@ -485,7 +485,7 @@ internal static class Program
     private static List<CalloutSpec> BuildGuideEpicCallouts(GuideWindow win, bool en)
     {
         var tabEpic = GetElementBounds(win, win.TabEpic);
-        var mode = GetElementBounds(win, win.BtnModeAll);
+        var allZones = GetElementBounds(win, win.ChkAllZones);
         var atlas = GetElementBounds(win, win.BtnEpicAtlas);
         var list = GetElementBounds(win, win.ResultsList);
         double w = win.ActualWidth;
@@ -496,10 +496,10 @@ internal static class Program
                 en ? "EPIC / Races / BiS Tabs" : "EPIC / 种族 / BiS 三模式切换",
                 en ? "Switch freely across EPIC quests, 16 Race unlock routes, and BiS drops."
                    : "自由切换全职业 EPIC 史诗任务、16 种族解锁路线与全服 BiS 毕业掉落。"),
-            new(2, new Point(mode.Left + 2, mode.Top + mode.Height * 0.5), new Point(-20, mode.Top + mode.Height * 0.5),
-                en ? "Zone, Normal/Raid & Sync" : "当前区联动、副本过滤与同步",
-                en ? "Detects Normal/Raid zones; toggle All Zones, Sync Zone, or Clear Tab tracks."
-                   : "自动匹配当前地图与普通/Raid 副本，支持跨全服检索、拉取本区与清空。"),
+            new(2, new Point(allZones.Left + 2, allZones.Top + allZones.Height * 0.5), new Point(-20, allZones.Top + allZones.Height * 0.5),
+                en ? "Current Zone, All Zones & Sync" : "当前区联动、全地图与同步",
+                en ? "Auto-matches the active zone; toggle All Zones, Sync Zone, or Clear Tab tracks."
+                   : "自动匹配当前所在地图，支持切换全地图检索、拉取本区与清空本类跟踪。"),
             new(3, new Point(atlas.Right - 2, atlas.Top + atlas.Height * 0.5), new Point(w + 22, atlas.Top + atlas.Height * 0.5),
                 en ? "Route Planner & 16 Classes" : "路线规划与 16 职业独立筛选",
                 en ? "Opens external EPIC Route Planner (eql-epic-atlas) + persistent class chips."

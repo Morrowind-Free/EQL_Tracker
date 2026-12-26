@@ -13,6 +13,7 @@ using EQLTracker.Core.Data;
 using EQLTracker.Core.Localization;
 using EQLTracker.Core.Tracking;
 using EQLTracker.Core.UI;
+using EQLTracker.Core.Updates;
 
 namespace EQLTracker.App.UI.Windows;
 
@@ -20,6 +21,8 @@ public partial class SettingsWindow : Window
 {
     private readonly GameDataCacheStore _cacheStore;
     private readonly GameDataSyncService _syncService;
+    private readonly AppUpdateService _updateService;
+    private readonly bool _ownsUpdateService;
     private readonly bool _smokeTestMode;
     private readonly List<(string Id, Button Btn, Border Ring)> _swatchControls = [];
     private readonly Dictionary<(bool IsLight, string Id), SolidColorBrush> _swatchBrushCache = [];
@@ -38,21 +41,30 @@ public partial class SettingsWindow : Window
     private string _appliedLanguage = string.Empty;
     private bool _appliedIsLight;
     private string _appliedAccent = string.Empty;
+    private CancellationTokenSource? _updateCts;
+    private UpdateReleaseInfo? _discoveredRelease;
+    private bool _updateBusy;
+    private bool _isCheckingUpdates;
 
     public event Action<AppSettings>? SettingsChanged;
     public event Action? RelocateRequested;
+    public event Action<PreparedUpdate>? ApplyUpdateRequested;
+    public event Action<UpdateCheckResult>? UpdateCheckCompleted;
 
     public SettingsWindow(
         AppSettings settings,
         GameDataCacheStore cacheStore,
         GameDataSyncService syncService,
-        bool smokeTestMode = false)
+        bool smokeTestMode = false,
+        AppUpdateService? updateService = null)
     {
         InitializeComponent();
         _settings = settings.Clamp();
         _cacheStore = cacheStore;
         _syncService = syncService;
         _smokeTestMode = smokeTestMode;
+        _ownsUpdateService = updateService is null;
+        _updateService = updateService ?? new AppUpdateService();
 
         _lightRingStroke = new SolidColorBrush(Color.FromArgb(64, 15, 23, 42));
         _lightRingStroke.Freeze();
@@ -104,6 +116,10 @@ public partial class SettingsWindow : Window
                          prev.PauseWhenCollapsed != _settings.PauseWhenCollapsed ||
                          prev.AdaptiveRefresh != _settings.AdaptiveRefresh ||
                          prev.BackgroundCacheEnabled != _settings.BackgroundCacheEnabled ||
+                         prev.AutoCheckUpdates != _settings.AutoCheckUpdates ||
+                         !string.Equals(prev.SkippedUpdateVersion, _settings.SkippedUpdateVersion, StringComparison.OrdinalIgnoreCase) ||
+                         !string.Equals(prev.UpdateDownloadMirror, _settings.UpdateDownloadMirror, StringComparison.Ordinal) ||
+                         !string.Equals(prev.UpdateCustomMirrorPrefix, _settings.UpdateCustomMirrorPrefix, StringComparison.OrdinalIgnoreCase) ||
                          !string.Equals(prev.MiniMapLabelMode, _settings.MiniMapLabelMode, StringComparison.Ordinal) ||
                          Math.Abs(prev.MiniMapLabelFontSize - _settings.MiniMapLabelFontSize) > 0.05;
 
@@ -177,8 +193,12 @@ public partial class SettingsWindow : Window
         _statsDebounceTimer.Stop();
         _geometryTimer.Stop();
         _opacityThrottleTimer.Stop();
+        try { _updateCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
         _cacheStore.CacheUpdatedDetailed -= OnCacheUpdatedDetailed;
         _syncService.ProgressChanged -= OnSyncProgressChanged;
+        if (_ownsUpdateService)
+            _updateService.Dispose();
         Close();
     }
 
@@ -298,7 +318,7 @@ public partial class SettingsWindow : Window
             MapLabelModeCombo.Items.Add(new ComboBoxItem { Tag = "smart", Content = Strings.Get("MapModeSmart", lang) });
             MapLabelModeCombo.Items.Add(new ComboBoxItem { Tag = "nearest_per_name", Content = Strings.Get("MapModeNearest", lang) });
             MapLabelModeCombo.Items.Add(new ComboBoxItem { Tag = "compact_all", Content = Strings.Get("MapModeCompact", lang) });
-            SelectMapLabelModeItem(_settings.MiniMapLabelMode);
+            SelectComboItemByTag(MapLabelModeCombo, _settings.MiniMapLabelMode);
         }
         finally
         {
@@ -306,18 +326,36 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void SelectMapLabelModeItem(string mode)
+    private void PopulateUpdateMirrors()
     {
-        foreach (var obj in MapLabelModeCombo.Items)
+        string lang = _settings.Language;
+        _syncing = true;
+        try
         {
-            if (obj is ComboBoxItem item && string.Equals(item.Tag as string, mode, StringComparison.OrdinalIgnoreCase))
+            UpdateMirrorCombo.Items.Clear();
+            UpdateMirrorCombo.Items.Add(new ComboBoxItem { Tag = "direct", Content = Strings.Get("UpdateMirrorDirect", lang) });
+            UpdateMirrorCombo.Items.Add(new ComboBoxItem { Tag = "mirror", Content = Strings.Get("UpdateMirrorBuiltIn", lang) });
+            UpdateMirrorCombo.Items.Add(new ComboBoxItem { Tag = "custom", Content = Strings.Get("UpdateMirrorCustom", lang) });
+            SelectComboItemByTag(UpdateMirrorCombo, _settings.UpdateDownloadMirror);
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private static void SelectComboItemByTag(ComboBox combo, string tag)
+    {
+        foreach (var obj in combo.Items)
+        {
+            if (obj is ComboBoxItem item && string.Equals(item.Tag as string, tag, StringComparison.OrdinalIgnoreCase))
             {
-                MapLabelModeCombo.SelectedItem = item;
+                combo.SelectedItem = item;
                 return;
             }
         }
-        if (MapLabelModeCombo.Items.Count > 0)
-            MapLabelModeCombo.SelectedIndex = 0;
+        if (combo.Items.Count > 0)
+            combo.SelectedIndex = 0;
     }
 
     private SolidColorBrush GetSwatchBrush(bool isLight, ThemePalettes.AccentPreset preset)
@@ -352,10 +390,22 @@ public partial class SettingsWindow : Window
             ChkPauseCollapsed.IsChecked = _settings.PauseWhenCollapsed;
             ChkAdaptiveRefresh.IsChecked = _settings.AdaptiveRefresh;
             ChkBackgroundCache.IsChecked = _settings.BackgroundCacheEnabled;
+            ChkAutoCheckUpdates.IsChecked = _settings.AutoCheckUpdates;
 
-            SelectMapLabelModeItem(_settings.MiniMapLabelMode);
+            SelectComboItemByTag(MapLabelModeCombo, _settings.MiniMapLabelMode);
             MapFontSizeSlider.Value = _settings.MiniMapLabelFontSize;
             MapFontSizeText.Text = _settings.MiniMapLabelFontSize.ToString("0.#", CultureInfo.InvariantCulture);
+
+            SelectComboItemByTag(UpdateMirrorCombo, _settings.UpdateDownloadMirror);
+            CustomMirrorPanel.Visibility = string.Equals(_settings.UpdateDownloadMirror, "custom", StringComparison.OrdinalIgnoreCase)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            if (!CustomMirrorBox.IsKeyboardFocused)
+            {
+                CustomMirrorBox.ClearValue(Border.BorderBrushProperty);
+                CustomMirrorBox.Text = _settings.UpdateCustomMirrorPrefix;
+                CustomMirrorPlaceholderText.Visibility = string.IsNullOrEmpty(CustomMirrorBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+            }
 
             bool isLight = _settings.Theme == "Light";
             bool themeOrAccentChanged = _appliedIsLight != isLight ||
@@ -434,6 +484,20 @@ public partial class SettingsWindow : Window
         BtnSyncWiki.Content = Strings.Get("BtnSyncWiki", lang);
         BtnSyncCancel.Content = Strings.Get("BtnCancel", lang);
         BtnClearCache.Content = Strings.Get("BtnClearCache", lang);
+
+        LblSecUpdates.Text = Strings.Get("SecUpdates", lang);
+        CurrentVersionText.Text = string.Format(Strings.Get("CurrentVersionFmt", lang), SelfUpdateLauncher.GetCurrentVersion().ToString(3));
+        ChkAutoCheckUpdates.Content = Strings.Get("ChkAutoCheckUpdates", lang);
+        LblUpdateMirror.Text = Strings.Get("LblUpdateMirror", lang);
+        PopulateUpdateMirrors();
+        LblCustomMirrorPrefix.Text = Strings.Get("LblCustomMirrorPrefix", lang);
+        CustomMirrorPlaceholderText.Text = Strings.Get("CustomMirrorPlaceholder", lang);
+        BtnApplyMirror.Content = Strings.Get("BtnApply", lang);
+        BtnCheckUpdates.Content = Strings.Get(_isCheckingUpdates ? "BtnCheckingUpdates" : "BtnCheckUpdates", lang);
+        BtnDownloadUpdate.Content = Strings.Get("BtnDownloadUpdate", lang);
+        BtnOpenReleasePage.Content = Strings.Get("BtnOpenReleasePage", lang);
+        BtnSkipUpdate.Content = Strings.Get("BtnSkipUpdate", lang);
+        BtnCancelUpdate.Content = Strings.Get("BtnCancel", lang);
 
         RefreshMemoryInfoText();
         RefreshCacheStatsText();
@@ -657,6 +721,7 @@ public partial class SettingsWindow : Window
             PauseWhenCollapsed = ChkPauseCollapsed.IsChecked ?? true,
             AdaptiveRefresh = ChkAdaptiveRefresh.IsChecked ?? true,
             BackgroundCacheEnabled = ChkBackgroundCache.IsChecked ?? true,
+            AutoCheckUpdates = ChkAutoCheckUpdates.IsChecked ?? true,
         });
     }
 
@@ -718,6 +783,335 @@ public partial class SettingsWindow : Window
         }
         _cacheStore.ClearAll();
         SyncStatusText.Text = Strings.Get("SyncCacheCleared", _settings.Language);
+    }
+
+    public void ScrollToUpdates()
+    {
+        SettingsScrollViewer.ScrollToEnd();
+    }
+
+    public void TriggerDownloadIfAvailable()
+    {
+        if (!_smokeTestMode && !_updateBusy && _discoveredRelease is not null)
+            BtnDownloadUpdate_Click(BtnDownloadUpdate, new RoutedEventArgs());
+    }
+
+    public void SetDiscoveredUpdate(UpdateCheckResult result)
+    {
+        if (_allowClose) return;
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetDiscoveredUpdate(result));
+            return;
+        }
+        ApplyCheckResultToUi(result, manualCheck: false);
+    }
+
+    public void ShowUpdateApplyError(string message)
+    {
+        if (_allowClose) return;
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => ShowUpdateApplyError(message));
+            return;
+        }
+        _updateBusy = false;
+        _isCheckingUpdates = false;
+        UpdateProgressBar.Visibility = Visibility.Collapsed;
+        BtnCancelUpdate.Visibility = Visibility.Collapsed;
+        BtnCheckUpdates.IsEnabled = true;
+        BtnCheckUpdates.Content = Strings.Get("BtnCheckUpdates", _settings.Language);
+        BtnDownloadUpdate.IsEnabled = _discoveredRelease is not null;
+        BtnSkipUpdate.IsEnabled = _discoveredRelease is not null;
+        UpdateStatusText.Text = message;
+    }
+
+    private void ApplyCheckResultToUi(UpdateCheckResult result, bool manualCheck)
+    {
+        string lang = _settings.Language;
+        if (!string.IsNullOrEmpty(result.ErrorMessage))
+        {
+            if (manualCheck)
+                UpdateStatusText.Text = string.Format(Strings.Get("UpdateFailedFmt", lang), result.ErrorMessage);
+            return;
+        }
+
+        if (result.IsUpdateAvailable && result.LatestRelease is { } rel)
+        {
+            bool skipped = !manualCheck && string.Equals(_settings.SkippedUpdateVersion, rel.Version.ToString(3), StringComparison.OrdinalIgnoreCase);
+            if (skipped)
+                return;
+
+            _discoveredRelease = rel;
+            UpdateStatusText.Text = string.Format(Strings.Get("UpdateAvailableFmt", lang), rel.Version.ToString(3));
+            BtnDownloadUpdate.Visibility = Visibility.Visible;
+            BtnDownloadUpdate.IsEnabled = !_updateBusy;
+            BtnOpenReleasePage.Visibility = Visibility.Visible;
+            BtnSkipUpdate.Visibility = Visibility.Visible;
+
+            if (!string.IsNullOrWhiteSpace(rel.ReleaseNotes))
+            {
+                UpdateNotesText.Text = rel.ReleaseNotes;
+                UpdateNotesBorder.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                UpdateNotesBorder.Visibility = Visibility.Collapsed;
+            }
+        }
+        else
+        {
+            _discoveredRelease = null;
+            BtnDownloadUpdate.Visibility = Visibility.Collapsed;
+            BtnOpenReleasePage.Visibility = Visibility.Collapsed;
+            BtnSkipUpdate.Visibility = Visibility.Collapsed;
+            UpdateNotesBorder.Visibility = Visibility.Collapsed;
+            if (manualCheck)
+                UpdateStatusText.Text = Strings.Get("UpdateUpToDate", lang);
+        }
+    }
+
+    private void BtnCheckUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        if (_smokeTestMode || _updateBusy) return;
+        string lang = _settings.Language;
+        _updateBusy = true;
+        _isCheckingUpdates = true;
+        BtnCheckUpdates.IsEnabled = false;
+        BtnCheckUpdates.Content = Strings.Get("BtnCheckingUpdates", lang);
+        BtnDownloadUpdate.IsEnabled = false;
+        UpdateStatusText.Text = Strings.Get("UpdateChecking", lang);
+
+        _updateCts?.Dispose();
+        _updateCts = new CancellationTokenSource();
+        var ct = _updateCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            UpdateCheckResult result;
+            try
+            {
+                result = await _updateService.CheckForUpdatesAsync(SelfUpdateLauncher.GetCurrentVersion(), ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                if (_allowClose) return;
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (_allowClose) return;
+                    _updateBusy = false;
+                    _isCheckingUpdates = false;
+                    BtnCheckUpdates.IsEnabled = true;
+                    BtnCheckUpdates.Content = Strings.Get("BtnCheckUpdates", _settings.Language);
+                    BtnDownloadUpdate.IsEnabled = _discoveredRelease is not null;
+                    UpdateStatusText.Text = Strings.Get("UpdateCancelled", _settings.Language);
+                });
+                return;
+            }
+            catch (Exception ex)
+            {
+                result = new UpdateCheckResult(false, SelfUpdateLauncher.GetCurrentVersion(), null, ex.Message);
+            }
+
+            if (_allowClose) return;
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (_allowClose) return;
+                _updateBusy = false;
+                _isCheckingUpdates = false;
+                BtnCheckUpdates.IsEnabled = true;
+                BtnCheckUpdates.Content = Strings.Get("BtnCheckUpdates", _settings.Language);
+                if (result.ErrorMessage is null)
+                {
+                    var nextSettings = _settings with { LastUpdateCheckUtc = DateTimeOffset.UtcNow };
+                    if (result.IsUpdateAvailable && result.LatestRelease is { } rel &&
+                        string.Equals(_settings.SkippedUpdateVersion, rel.Version.ToString(3), StringComparison.OrdinalIgnoreCase))
+                    {
+                        nextSettings = nextSettings with { SkippedUpdateVersion = string.Empty };
+                    }
+                    EmitSettings(nextSettings);
+                }
+                ApplyCheckResultToUi(result, manualCheck: true);
+                UpdateCheckCompleted?.Invoke(result);
+            });
+        });
+    }
+
+    private void UpdateMirrorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || _syncing) return;
+        if (UpdateMirrorCombo.SelectedItem is ComboBoxItem { Tag: string mode })
+        {
+            string normalized = AppUpdateService.NormalizeMirrorMode(mode);
+            CustomMirrorPanel.Visibility = normalized == "custom" ? Visibility.Visible : Visibility.Collapsed;
+            EmitSettings(_settings with { UpdateDownloadMirror = normalized });
+        }
+    }
+
+    private void CustomMirrorBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        CustomMirrorPlaceholderText.Visibility = string.IsNullOrEmpty(CustomMirrorBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void CustomMirrorBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            ApplyCustomMirror();
+            OverlayFocusBehavior.ReturnFocusToGame(_latestSnapshot?.GameWindowHandle ?? IntPtr.Zero);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            CustomMirrorBox.ClearValue(Border.BorderBrushProperty);
+            OverlayFocusBehavior.ReturnFocusToGame(_latestSnapshot?.GameWindowHandle ?? IntPtr.Zero);
+            e.Handled = true;
+        }
+    }
+
+    private void BtnApplyMirror_Click(object sender, RoutedEventArgs e) => ApplyCustomMirror();
+
+    private void ApplyCustomMirror()
+    {
+        string raw = CustomMirrorBox.Text.Trim();
+        if (string.IsNullOrEmpty(raw))
+        {
+            CustomMirrorBox.ClearValue(Border.BorderBrushProperty);
+            EmitSettings(_settings with { UpdateCustomMirrorPrefix = string.Empty });
+            return;
+        }
+
+        if (!AppUpdateService.TryNormalizeMirrorPrefix(raw, out string normalized))
+        {
+            CustomMirrorBox.BorderBrush = UiHelpers.TryBrush("DangerBrush", Colors.IndianRed);
+            UpdateStatusText.Text = Strings.Get("UpdateInvalidMirrorPrefix", _settings.Language);
+            return;
+        }
+
+        CustomMirrorBox.ClearValue(Border.BorderBrushProperty);
+        CustomMirrorBox.Text = normalized;
+        UpdateStatusText.Text = string.Empty;
+        EmitSettings(_settings with { UpdateCustomMirrorPrefix = normalized });
+    }
+
+    private void BtnDownloadUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_smokeTestMode || _updateBusy || _discoveredRelease is null) return;
+        if (string.Equals(_settings.UpdateDownloadMirror, "custom", StringComparison.OrdinalIgnoreCase))
+        {
+            string pendingPrefix = CustomMirrorBox.Text.Trim();
+            if (!string.Equals(pendingPrefix, _settings.UpdateCustomMirrorPrefix, StringComparison.Ordinal))
+            {
+                ApplyCustomMirror();
+                if (!string.IsNullOrEmpty(pendingPrefix) && !AppUpdateService.TryNormalizeMirrorPrefix(pendingPrefix, out _))
+                    return;
+            }
+        }
+
+        var release = _discoveredRelease;
+        string lang = _settings.Language;
+
+        _updateBusy = true;
+        BtnCheckUpdates.IsEnabled = false;
+        BtnDownloadUpdate.IsEnabled = false;
+        BtnSkipUpdate.IsEnabled = false;
+        BtnCancelUpdate.Visibility = Visibility.Visible;
+        UpdateProgressBar.Visibility = Visibility.Visible;
+        UpdateProgressBar.IsIndeterminate = false;
+        UpdateProgressBar.Value = 0;
+        UpdateStatusText.Text = string.Format(Strings.Get("UpdateDownloadingFmt", lang), release.Version.ToString(3), 0.0);
+
+        _updateCts?.Dispose();
+        _updateCts = new CancellationTokenSource();
+        var ct = _updateCts.Token;
+        var progress = new Progress<UpdateProgress>(p =>
+        {
+            if (_allowClose) return;
+            string curLang = _settings.Language;
+            if (p.StageKey == "UpdateDownloadingFmt")
+            {
+                UpdateProgressBar.IsIndeterminate = p.TotalBytes <= 0;
+                UpdateProgressBar.Value = p.Percent;
+                UpdateStatusText.Text = string.Format(Strings.Get("UpdateDownloadingFmt", curLang), release.Version.ToString(3), p.Percent);
+            }
+            else
+            {
+                UpdateProgressBar.IsIndeterminate = true;
+                UpdateStatusText.Text = Strings.Get(p.StageKey, curLang);
+            }
+        });
+
+        var options = new UpdateDownloadOptions(_settings.UpdateDownloadMirror, _settings.UpdateCustomMirrorPrefix);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var prepared = await _updateService.DownloadAndPrepareUpdateAsync(release, progress, ct, options).ConfigureAwait(false);
+                if (_allowClose) return;
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (_allowClose) return;
+                    BtnCancelUpdate.Visibility = Visibility.Collapsed;
+                    UpdateStatusText.Text = Strings.Get("UpdateRestarting", _settings.Language);
+                    ApplyUpdateRequested?.Invoke(prepared);
+                });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                if (_allowClose) return;
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (_allowClose) return;
+                    _updateBusy = false;
+                    UpdateProgressBar.Visibility = Visibility.Collapsed;
+                    BtnCancelUpdate.Visibility = Visibility.Collapsed;
+                    BtnCheckUpdates.IsEnabled = true;
+                    BtnDownloadUpdate.IsEnabled = true;
+                    BtnSkipUpdate.IsEnabled = true;
+                    UpdateStatusText.Text = Strings.Get("UpdateCancelled", _settings.Language);
+                });
+            }
+            catch (Exception ex)
+            {
+                if (_allowClose) return;
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (_allowClose) return;
+                    _updateBusy = false;
+                    UpdateProgressBar.Visibility = Visibility.Collapsed;
+                    BtnCancelUpdate.Visibility = Visibility.Collapsed;
+                    BtnCheckUpdates.IsEnabled = true;
+                    BtnDownloadUpdate.IsEnabled = true;
+                    BtnSkipUpdate.IsEnabled = true;
+                    UpdateStatusText.Text = string.Format(Strings.Get("UpdateFailedFmt", _settings.Language), ex.Message);
+                });
+            }
+        });
+    }
+
+    private void BtnOpenReleasePage_Click(object sender, RoutedEventArgs e)
+    {
+        SelfUpdateLauncher.OpenExternalReleaseUrl(_discoveredRelease?.ReleasePageUrl);
+    }
+
+    private void BtnSkipUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_discoveredRelease is null) return;
+        string ver = _discoveredRelease.Version.ToString(3);
+        _discoveredRelease = null;
+        BtnDownloadUpdate.Visibility = Visibility.Collapsed;
+        BtnOpenReleasePage.Visibility = Visibility.Collapsed;
+        BtnSkipUpdate.Visibility = Visibility.Collapsed;
+        UpdateNotesBorder.Visibility = Visibility.Collapsed;
+        UpdateStatusText.Text = string.Empty;
+        EmitSettings(_settings with { SkippedUpdateVersion = ver });
+    }
+
+    private void BtnCancelUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        try { _updateCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
     }
 
     private void OnWindowClosing(object? sender, CancelEventArgs e)

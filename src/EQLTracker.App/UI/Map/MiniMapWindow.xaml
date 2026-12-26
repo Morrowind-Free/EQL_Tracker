@@ -6,7 +6,7 @@
         Title="EQL Mini-Map"
         Icon="pack://application:,,,/Assets/EQLTracker.ico"
         Width="360" Height="360"
-        MinWidth="240" MinHeight="240"
+        MinWidth="300" MinHeight="240"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -23,6 +23,8 @@
             SnapsToDevicePixels="True">
         <Grid>
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
@@ -59,7 +61,8 @@
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <ToggleButton x:Name="BtnAutoCenter" Style="{StaticResource PillToggle}" Height="22" Padding="7,0" Margin="0,0,3,0" Click="BtnAutoCenter_Click"/>
                         <ToggleButton x:Name="BtnLabels" Style="{StaticResource PillToggle}" Height="22" Padding="7,0" Margin="0,0,3,0" Click="BtnLabels_Click"/>
-                        <ToggleButton x:Name="BtnAllSpawns" Style="{StaticResource PillToggle}" Height="22" Padding="7,0" Margin="0,0,4,0" Click="BtnAllSpawns_Click"/>
+                        <ToggleButton x:Name="BtnAllSpawns" Style="{StaticResource PillToggle}" Height="22" Padding="7,0" Margin="0,0,3,0" Click="BtnAllSpawns_Click"/>
+                        <ToggleButton x:Name="BtnHeightFilter" Style="{StaticResource PillToggle}" Height="22" Padding="7,0" Margin="0,0,4,0" Click="BtnHeightFilter_Click"/>
                         <Button x:Name="BtnClose" Style="{StaticResource IconBtn}" Width="22" Height="22" Click="BtnClose_Click">
                             <Path Data="{x:Static themes:IconPaths.Close}"
                                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -69,14 +72,87 @@
                 </Grid>
             </Border>
 
+            <!-- Height Filter Bar -->
+            <Border x:Name="HeightFilterBar" Grid.Row="1" Visibility="Collapsed"
+                    Margin="8,0,8,4" Padding="8,4"
+                    Background="{DynamicResource CardBgBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1" CornerRadius="6">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="HeightFilterLabel" Grid.Column="0" FontSize="10.5"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <Slider x:Name="HeightRangeSlider" Grid.Column="1"
+                            Minimum="5" Maximum="200" TickFrequency="5" IsSnapToTickEnabled="True"
+                            SmallChange="5" LargeChange="15" VerticalAlignment="Center"
+                            ValueChanged="HeightRangeSlider_ValueChanged"/>
+                    <TextBlock x:Name="HeightRangeValueText" Grid.Column="2" Text="±30"
+                               FontSize="10.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource AccentBrush}"
+                               MinWidth="34" TextAlignment="Right" VerticalAlignment="Center" Margin="6,0,8,0"/>
+                    <TextBlock x:Name="PlayerZText" Grid.Column="3" Text="Z: —"
+                               FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}"
+                               VerticalAlignment="Center"/>
+                </Grid>
+            </Border>
+
+            <!-- Active Waypoint Bar -->
+            <Border x:Name="WaypointBar" Grid.Row="2" Visibility="Collapsed"
+                    Margin="8,0,8,4" Padding="8,4"
+                    Background="{DynamicResource CardBgBrush}"
+                    BorderBrush="{DynamicResource InfoBrush}"
+                    BorderThickness="1" CornerRadius="6">
+                <DockPanel LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="BtnCopyWaypoint" Style="{StaticResource IconBtn}" Width="20" Height="20"
+                                Margin="4,0,2,0" Click="BtnCopyWaypoint_Click">
+                            <Path Data="{x:Static themes:IconPaths.Copy}"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.5" Width="11" Height="11" Stretch="Uniform"/>
+                        </Button>
+                        <Button x:Name="BtnClearWaypoint" Style="{StaticResource IconBtn}" Width="20" Height="20"
+                                Click="BtnClearWaypoint_Click">
+                            <Path Data="{x:Static themes:IconPaths.Close}"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.6" Width="10" Height="10" Stretch="Uniform"/>
+                        </Button>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Path Data="{x:Static themes:IconPaths.Pin}"
+                              Stroke="{DynamicResource InfoBrush}"
+                              StrokeThickness="1.6" Width="11" Height="11" Stretch="Uniform"
+                              VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="WaypointInfoText" FontSize="11" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
             <!-- Map Canvas -->
-            <Border Grid.Row="1" Margin="8,0,8,4"
+            <Border Grid.Row="3" Margin="8,0,8,4"
                     Background="{DynamicResource CardBgBrush}"
                     BorderBrush="{DynamicResource BorderBrush}"
                     BorderThickness="1"
                     CornerRadius="8">
                 <Grid>
-                    <local:MiniMapCanvas x:Name="MapCanvas"/>
+                    <local:MiniMapCanvas x:Name="MapCanvas" ContextMenuOpening="MapCanvas_ContextMenuOpening">
+                        <local:MiniMapCanvas.ContextMenu>
+                            <ContextMenu x:Name="MapContextMenu">
+                                <MenuItem x:Name="MenuMapSetWaypoint" Click="MenuMapSetWaypoint_Click"/>
+                                <MenuItem x:Name="MenuMapCopyWay" Click="MenuMapCopyWay_Click"/>
+                                <MenuItem x:Name="MenuMapTrackSpawn" Click="MenuMapTrackSpawn_Click"/>
+                                <Separator x:Name="MenuMapWaypointSep"/>
+                                <MenuItem x:Name="MenuMapCopyWaypointWay" Click="MenuMapCopyWaypointWay_Click"/>
+                                <MenuItem x:Name="MenuMapClearWaypoint" Click="MenuMapClearWaypoint_Click"/>
+                            </ContextMenu>
+                        </local:MiniMapCanvas.ContextMenu>
+                    </local:MiniMapCanvas>
                     <TextBlock x:Name="NoMapText" Visibility="Collapsed" IsHitTestVisible="False"
                                Text="未找到当前区域的地图文件"
                                FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
@@ -85,7 +161,7 @@
             </Border>
 
             <!-- Footer -->
-            <Border Grid.Row="2" Padding="10,2,6,6">
+            <Border Grid.Row="4" Padding="10,2,6,6">
                 <DockPanel LastChildFill="True">
                     <Thumb x:Name="ResizeThumb" DockPanel.Dock="Right" Width="12" Height="12" Cursor="SizeNWSE"
                            DragDelta="ResizeThumb_DragDelta" Background="Transparent">
@@ -98,6 +174,12 @@
                             </ControlTemplate>
                         </Thumb.Template>
                     </Thumb>
+                    <Border x:Name="CopiedToast" DockPanel.Dock="Right" Visibility="Collapsed"
+                            Background="{DynamicResource GoodSoftBrush}"
+                            CornerRadius="4" Padding="6,1" Margin="0,0,6,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="CopiedToastText" Text="已复制!" FontSize="10" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource GoodBrush}"/>
+                    </Border>
                     <TextBlock x:Name="FooterHintText" FontSize="10" Foreground="{DynamicResource TextMutedBrush}"
                                VerticalAlignment="Center"/>
                 </DockPanel>

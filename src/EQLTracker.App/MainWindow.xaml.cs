@@ -20,6 +20,7 @@ using EQLTracker.Core.Data;
 using EQLTracker.Core.Localization;
 using EQLTracker.Core.Memory;
 using EQLTracker.Core.Tracking;
+using EQLTracker.Core.Updates;
 
 namespace EQLTracker.App;
 
@@ -30,6 +31,10 @@ public partial class MainWindow : Window
     private readonly GameDataCacheStore _cacheStore;
     private readonly GameDataSyncService _syncService;
     private readonly WikiHoverCardService _hoverService;
+    private readonly AppUpdateService _updateService;
+    private readonly CancellationTokenSource _updateCheckCts = new();
+    private UpdateCheckResult? _latestUpdateResult;
+    private string? _dismissedUpdateBannerVersion;
     private readonly TrayIconManager? _tray;
     private readonly MiniMapWindow? _miniMapWindow;
     private readonly SettingsWindow _settingsWindow;
@@ -129,6 +134,7 @@ public partial class MainWindow : Window
         _syncService = new GameDataSyncService(_cacheStore);
         _hoverService = new WikiHoverCardService(_cacheStore, _syncService);
         _hoverService.SetLanguage(_settings.Language);
+        _updateService = new AppUpdateService();
 
         _columnsByKey = new Dictionary<string, GridViewColumn>(StringComparer.Ordinal)
         {
@@ -183,9 +189,11 @@ public partial class MainWindow : Window
         Activated += (_, _) => _mainWindowActive = true;
         Deactivated += (_, _) => _mainWindowActive = false;
 
-        _settingsWindow = new SettingsWindow(_settings, _cacheStore, _syncService, smokeTestMode);
+        _settingsWindow = new SettingsWindow(_settings, _cacheStore, _syncService, smokeTestMode, _updateService);
         _settingsWindow.SettingsChanged += OnChildSettingsChanged;
         _settingsWindow.RelocateRequested += () => _engine.RequestRelocate();
+        _settingsWindow.ApplyUpdateRequested += OnApplyUpdateRequested;
+        _settingsWindow.UpdateCheckCompleted += OnSettingsUpdateCheckCompleted;
         _settingsWindow.Activated += (_, _) => _settingsWindowActive = true;
         _settingsWindow.Deactivated += (_, _) => _settingsWindowActive = false;
         _settingsWindow.IsVisibleChanged += (_, _) =>
@@ -318,6 +326,7 @@ public partial class MainWindow : Window
         if (!_smokeTestMode)
         {
             _engine.Start();
+            _ = Task.Run(SelfUpdateLauncher.CleanupPreviousUpdateArtifacts);
             _ = Task.Run(() =>
             {
                 try
@@ -338,6 +347,36 @@ public partial class MainWindow : Window
                     Program.WriteErrorLog(ex);
                 }
             });
+
+            if (_settings.AutoCheckUpdates &&
+                (_settings.LastUpdateCheckUtc is null ||
+                 DateTimeOffset.UtcNow - _settings.LastUpdateCheckUtc.Value >= TimeSpan.FromHours(6)))
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(5000, _updateCheckCts.Token).ConfigureAwait(false);
+                        if (_isClosing) return;
+                        var result = await _updateService.CheckForUpdatesAsync(
+                            SelfUpdateLauncher.GetCurrentVersion(), _updateCheckCts.Token).ConfigureAwait(false);
+                        if (_isClosing) return;
+                        _ = Dispatcher.BeginInvoke(() =>
+                        {
+                            if (_isClosing) return;
+                            if (result.ErrorMessage is null)
+                            {
+                                SaveSettings(_settings with { LastUpdateCheckUtc = DateTimeOffset.UtcNow });
+                            }
+                            _latestUpdateResult = result;
+                            _settingsWindow.SetDiscoveredUpdate(result);
+                            RefreshUpdateBadge();
+                        });
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (Exception ex) { Program.WriteErrorLog(ex); }
+                });
+            }
         }
     }
 
@@ -432,6 +471,8 @@ public partial class MainWindow : Window
         MiniMapShowLabels = miniMapUpdate.MiniMapShowLabels,
         MiniMapShowAllSpawns = miniMapUpdate.MiniMapShowAllSpawns,
         MiniMapPack = miniMapUpdate.MiniMapPack,
+        MiniMapHeightFilterEnabled = miniMapUpdate.MiniMapHeightFilterEnabled,
+        MiniMapHeightRange = miniMapUpdate.MiniMapHeightRange,
     };
 
     private void PersistColumnLayout()
@@ -571,14 +612,21 @@ public partial class MainWindow : Window
         Math.Abs(prev.MiniMapLabelFontSize - updated.MiniMapLabelFontSize) <= 0.05 &&
         prev.PauseWhenCollapsed == updated.PauseWhenCollapsed &&
         prev.AdaptiveRefresh == updated.AdaptiveRefresh &&
-        prev.BackgroundCacheEnabled == updated.BackgroundCacheEnabled;
+        prev.BackgroundCacheEnabled == updated.BackgroundCacheEnabled &&
+        prev.AutoCheckUpdates == updated.AutoCheckUpdates &&
+        string.Equals(prev.SkippedUpdateVersion, updated.SkippedUpdateVersion, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(prev.UpdateDownloadMirror, updated.UpdateDownloadMirror, StringComparison.Ordinal) &&
+        string.Equals(prev.UpdateCustomMirrorPrefix, updated.UpdateCustomMirrorPrefix, StringComparison.OrdinalIgnoreCase) &&
+        prev.LastUpdateCheckUtc == updated.LastUpdateCheckUtc;
 
     private static bool IsMiniMapGeometryOnlyChange(AppSettings prev, AppSettings updated) =>
         Math.Abs(prev.MiniMapZoom - updated.MiniMapZoom) <= 1e-4 &&
         prev.MiniMapAutoCenter == updated.MiniMapAutoCenter &&
         prev.MiniMapShowLabels == updated.MiniMapShowLabels &&
         prev.MiniMapShowAllSpawns == updated.MiniMapShowAllSpawns &&
-        string.Equals(prev.MiniMapPack, updated.MiniMapPack, StringComparison.OrdinalIgnoreCase);
+        string.Equals(prev.MiniMapPack, updated.MiniMapPack, StringComparison.OrdinalIgnoreCase) &&
+        prev.MiniMapHeightFilterEnabled == updated.MiniMapHeightFilterEnabled &&
+        Math.Abs(prev.MiniMapHeightRange - updated.MiniMapHeightRange) <= 0.05;
 
     private void SaveSettings(AppSettings updated)
     {
@@ -607,12 +655,18 @@ public partial class MainWindow : Window
                                 Math.Abs(clamped.MiniMapZoom - prev.MiniMapZoom) > 1e-4 ||
                                 !string.Equals(clamped.MiniMapPack, prev.MiniMapPack, StringComparison.OrdinalIgnoreCase) ||
                                 !string.Equals(clamped.MiniMapLabelMode, prev.MiniMapLabelMode, StringComparison.Ordinal) ||
-                                Math.Abs(clamped.MiniMapLabelFontSize - prev.MiniMapLabelFontSize) > 0.05;
+                                Math.Abs(clamped.MiniMapLabelFontSize - prev.MiniMapLabelFontSize) > 0.05 ||
+                                clamped.MiniMapHeightFilterEnabled != prev.MiniMapHeightFilterEnabled ||
+                                Math.Abs(clamped.MiniMapHeightRange - prev.MiniMapHeightRange) > 0.05;
         bool settingsWinAffecting = themeChanged || langChanged || topmostChanged ||
                                     clamped.ShowDonateButton != prev.ShowDonateButton ||
                                     clamped.PauseWhenCollapsed != prev.PauseWhenCollapsed ||
                                     clamped.AdaptiveRefresh != prev.AdaptiveRefresh ||
                                     clamped.BackgroundCacheEnabled != prev.BackgroundCacheEnabled ||
+                                    clamped.AutoCheckUpdates != prev.AutoCheckUpdates ||
+                                    !string.Equals(clamped.SkippedUpdateVersion, prev.SkippedUpdateVersion, StringComparison.OrdinalIgnoreCase) ||
+                                    !string.Equals(clamped.UpdateDownloadMirror, prev.UpdateDownloadMirror, StringComparison.Ordinal) ||
+                                    !string.Equals(clamped.UpdateCustomMirrorPrefix, prev.UpdateCustomMirrorPrefix, StringComparison.OrdinalIgnoreCase) ||
                                     !string.Equals(clamped.MiniMapLabelMode, prev.MiniMapLabelMode, StringComparison.Ordinal) ||
                                     Math.Abs(clamped.MiniMapLabelFontSize - prev.MiniMapLabelFontSize) > 0.05;
         bool guideWinAffecting = themeChanged || langChanged || topmostChanged ||
@@ -684,6 +738,11 @@ public partial class MainWindow : Window
             PauseWhenCollapsed = updated.PauseWhenCollapsed,
             AdaptiveRefresh = updated.AdaptiveRefresh,
             BackgroundCacheEnabled = updated.BackgroundCacheEnabled,
+            AutoCheckUpdates = updated.AutoCheckUpdates,
+            SkippedUpdateVersion = updated.SkippedUpdateVersion,
+            UpdateDownloadMirror = updated.UpdateDownloadMirror,
+            UpdateCustomMirrorPrefix = updated.UpdateCustomMirrorPrefix,
+            LastUpdateCheckUtc = updated.LastUpdateCheckUtc,
             SettingsWindowLeft = updated.SettingsWindowLeft,
             SettingsWindowTop = updated.SettingsWindowTop,
         };
@@ -693,6 +752,86 @@ public partial class MainWindow : Window
             return;
         }
         SaveSettings(merged);
+        RefreshUpdateBadge();
+    }
+
+    private void OnSettingsUpdateCheckCompleted(UpdateCheckResult result)
+    {
+        if (_isClosing) return;
+        _latestUpdateResult = result;
+        if (result.IsUpdateAvailable)
+            _dismissedUpdateBannerVersion = null;
+        RefreshUpdateBadge();
+    }
+
+    private void RefreshUpdateBadge()
+    {
+        string lang = _settings.Language;
+        if (_latestUpdateResult is { IsUpdateAvailable: true, LatestRelease: { } rel })
+        {
+            string ver = rel.Version.ToString(3);
+            bool skipped = string.Equals(_settings.SkippedUpdateVersion, ver, StringComparison.OrdinalIgnoreCase);
+            if (!skipped)
+            {
+                UpdateBadgeDot.Visibility = Visibility.Visible;
+                BtnSettings.ToolTip = string.Format(Strings.Get("TipSettingsUpdateFmt", lang), ver);
+
+                bool dismissed = string.Equals(_dismissedUpdateBannerVersion, ver, StringComparison.OrdinalIgnoreCase);
+                if (!dismissed)
+                {
+                    UpdateBannerText.Text = string.Format(Strings.Get("UpdateBannerFmt", lang), ver);
+                    UpdateBanner.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    UpdateBanner.Visibility = Visibility.Collapsed;
+                }
+                return;
+            }
+        }
+
+        UpdateBadgeDot.Visibility = Visibility.Collapsed;
+        BtnSettings.ToolTip = Strings.Get("TipSettings", lang);
+        UpdateBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private void BtnBannerUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        _settingsWindow.UpdateSnapshot(_latestSnapshot);
+        _settingsWindow.ShowNear(this, ChildPopups());
+        _settingsWindow.ScrollToUpdates();
+        _settingsWindow.TriggerDownloadIfAvailable();
+    }
+
+    private void BtnBannerSkip_Click(object sender, RoutedEventArgs e)
+    {
+        if (_latestUpdateResult is { IsUpdateAvailable: true, LatestRelease: { } rel })
+        {
+            SaveSettings(_settings with { SkippedUpdateVersion = rel.Version.ToString(3) });
+            RefreshUpdateBadge();
+        }
+    }
+
+    private void BtnBannerDismiss_Click(object sender, RoutedEventArgs e)
+    {
+        if (_latestUpdateResult is { IsUpdateAvailable: true, LatestRelease: { } rel })
+        {
+            _dismissedUpdateBannerVersion = rel.Version.ToString(3);
+            RefreshUpdateBadge();
+        }
+    }
+
+    private void OnApplyUpdateRequested(PreparedUpdate prepared)
+    {
+        if (!SelfUpdateLauncher.LaunchSelfUpdate(prepared, _settings.Language, out string? error))
+        {
+            _settingsWindow.ShowUpdateApplyError(error ?? string.Format(Strings.Get("UpdateFailedFmt", _settings.Language), "unknown"));
+            return;
+        }
+
+        try { _cacheStore.FlushPendingWrites(); }
+        catch { }
+        ExitApplication();
     }
 
     private void ScheduleSettingsSave()
@@ -891,6 +1030,10 @@ public partial class MainWindow : Window
         BtnSound.ToolTip = Strings.Get("TipSound", lang);
         BtnPin.ToolTip = Strings.Get("TipPin", lang);
         BtnSettings.ToolTip = Strings.Get("TipSettings", lang);
+        BtnBannerUpdate.Content = Strings.Get("BtnBannerUpdate", lang);
+        BtnBannerSkip.Content = Strings.Get("BtnBannerSkip", lang);
+        BtnBannerDismiss.ToolTip = Strings.Get("TipDismissBanner", lang);
+        RefreshUpdateBadge();
         BtnDonate.ToolTip = Strings.Get("TipDonate", lang);
         BtnCollapse.ToolTip = Strings.Get("TipCollapse", lang);
         BtnClose.ToolTip = Strings.Get("TipClose", lang);
@@ -2171,6 +2314,10 @@ public partial class MainWindow : Window
         _donateWindow.ForceClose();
         _miniMapWindow?.ForceClose();
         _tray?.Dispose();
+        try { _updateCheckCts.Cancel(); }
+        catch (ObjectDisposedException) { }
+        _updateCheckCts.Dispose();
+        _updateService.Dispose();
         _syncService.Dispose();
         _engine.SnapshotUpdated -= OnSnapshotUpdated;
         _engine.ZonePresetsChanged -= OnZonePresetsChanged;
