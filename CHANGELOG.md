@@ -5,6 +5,22 @@ All notable changes to **EQL Tracker** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-26
+
+### Added
+- **Mini-Map 3D Dungeon Z-Filter & Waypoints (`MiniMapHeightFilter`, `MiniMapWaypoint`)**: Added a header `Z` / `层` toggle and `±ΔZ` range slider (`±5 – ±200`, default `±30`) to keep same-floor map lines and labels crisp while dimming off-floor geometry and marking out-of-band tracked targets with `▲` / `▼` elevation badges; added a right-click context menu on the mini-map to copy `/way Y, X, Z`, track/untrack spawns, or place a temporary cyan waypoint pin with live direction/distance/ΔZ bar (auto-cleared on disconnect or zone change).
+- **GitHub Releases Auto-Update & Mirror Boost (`AppUpdateService`, `SelfUpdateLauncher`)**: Added startup and manual update checks against `releases/latest`, a non-activating MainWindow update notification banner with Settings badge sync, selectable download sources (**GitHub Direct**, **Mirror Boost** with 15s header-timeout failover, and **Custom HTTPS Mirror**), mandatory dual SHA-256 verification (ZIP + extracted executable), and portable self-replacement supporting renamed `.exe` files and UAC elevation.
+- **3-Channel Support Window & Privacy-Safe Packaging (`DonateWindow`)**: Added a **WeChat | Alipay | Afdian** channel switcher with auto-sizing `DonateWindow`, embedded Afdian URL QR (`https://afdian.com/a/morrowind-free`) with strict HTTPS allowlist and link copy button, `.gitignore` + conditional MSBuild embedding for local-only personal QR assets, and optional CI Secret injection in `.github/workflows/release.yml`.
+
+### Improved
+- **Guide, Cache & Build Quality**: Simplified `GuideWindow` zone context bar, added multi-NPC Epic step tracking chips and `Schema v4` cache migration (`GameDataCacheStore`, `ZoneIdentity`), increased `MiniMapWindow` `MinWidth` to `300`, fixed `SettingsWindow` update state-machine edge cases, eliminated the single-file `IL3000` warning in `ElevationHelper`, and updated bilingual README/user guides/security policy and unit tests (`172/172` passing).
+
+### 更新摘要（简体中文）
+- **小地图立体地下城高度过滤与右键路径点**：新增顶栏 `层` / `Z` 开关与 `±ΔZ` 滑块（`±5 – ±200`），突出本层地形线与地标、弱化其他楼层轮廓，并为非本层已跟踪目标附加 `▲` / `▼` 标高；支持小地图右键菜单复制 `/way Y, X, Z`、跟踪目标或放置临时路径点（顶部实时播报方位、距离与 `ΔZ`）。
+- **版本检查、国内镜像加速与自动更新**：新增启动/手动检查更新、主窗口更新横幅与设置小红点联动、下载源切换（官方直连 / 国内镜像加速 15 秒超时自动回退 / 自定义 HTTPS 加速前缀）、ZIP 与 EXE 强制双重 SHA-256 校验及便携版一键替换重启。
+- **三通道支持弹窗与隐私安全隔离**：`DonateWindow` 支持「微信 · 支付宝 · 爱发电」三通道自适应切换，仓库内嵌爱发电链接二维码并新增严格白名单与链接复制；个人收款码通过 `.gitignore` 与条件资源编译与公开源码隔离，Release 工作流支持通过 GitHub Secrets 可选注入。
+- **联动指南、缓存迁移与细节修复**：简化 `GuideWindow` 区域栏、支持多 NPC 史诗步骤跟踪与 `Schema v4` 缓存迁移，清理 `ElevationHelper` 单文件 `IL3000` 警告并同步更新中英文档与单元测试（`172/172` 通过）。
+
 ## [1.1.1] - 2026-12-23
 
 ### Added
